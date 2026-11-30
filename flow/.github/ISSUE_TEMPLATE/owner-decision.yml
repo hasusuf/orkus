@@ -1,0 +1,38 @@
+name: Owner decision
+description: Decisions that wait for the owner, as one table with an ID on each row
+labels:
+  - "needs:owner"
+projects:
+  - "OWNER/1"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The owner often answers from a phone. Use ONE table with one row for each decision and an ID on each row (D1, D2, ...). The answer can then be one line, for example `D1 yes, D2 B`.
+
+        A form cannot set the milestone. After you create the issue, add the milestone that these decisions block. Remove the `needs:owner` label when the owner has answered, and write the answer in a comment.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why we need these decisions now. Two or three sentences. Link the spec, the ADR or the PR.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions
+      description: One row for each decision. Give 2 to 4 options. Give your recommendation and the reason in a few words.
+      value: |
+        | ID | Question | Options | Recommendation |
+        |----|----------|---------|----------------|
+        | D1 |  | A: ... B: ... | A, because ... |
+    validations:
+      required: true
+  - type: textarea
+    id: blocks
+    attributes:
+      label: What this blocks
+      description: The work that waits for the answer, and the date by which we need it (if there is one).
+    validations:
+      required: true

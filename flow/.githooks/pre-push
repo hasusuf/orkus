@@ -1,0 +1,48 @@
+#!/bin/sh
+# pre-push: refuses a push that would publish a secret. Turn it on once per clone:
+#   git config core.hooksPath .githooks
+#
+# Git gives one line per ref it is about to push: <local ref> <local id> <remote ref> <remote id>. The new commits
+# of a ref are the ones the remote does not have yet. The push is refused when:
+#   1. a new commit contains k8s/secret.yaml, k8s/regcred.yaml or k8s/postgres-secrets.yaml. Every commit from before
+#      the fresh start holds them, so this refuses every old branch and tag;
+#   2. scripts/check-secrets.mjs finds anything in the files the new commits add or change, or cannot run.
+# The scan prints paths, lines, rules and key names, never a value. git push --no-verify skips this hook: never use it.
+# Test: scripts/pre-push-hook.test.ts pushes to a temporary bare repository.
+
+remote="$1"
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+root=$(git rev-parse --show-toplevel) || exit 1
+manifests="k8s/secret.yaml k8s/regcred.yaml k8s/postgres-secrets.yaml"
+
+refuse() {
+  echo "pre-push: push refused: $1" >&2
+  echo "pre-push: push only the fresh branch. Never push old branches or tags, --all or --mirror." >&2
+  exit 1
+}
+
+while read -r local_ref local_id remote_ref remote_id; do
+  # A delete pushes no commit
+  [ "$local_id" = "$zero" ] && continue
+  if [ "$remote_id" != "$zero" ] && git cat-file -e "$remote_id^{commit}" 2>/dev/null; then
+    commits=$(git rev-list "$remote_id..$local_id") || refuse "cannot list the commits of $local_ref"
+  else
+    # A new ref, or a remote state this clone does not have: every commit the remote does not have yet
+    commits=$(git rev-list "$local_id" --not --remotes="$remote") || refuse "cannot list the commits of $local_ref"
+  fi
+  [ -z "$commits" ] && continue
+
+  # $manifests and $commits stay unquoted on purpose: each word is one path or one commit id
+  for commit in $commits; do
+    found=$(git ls-tree --full-tree --name-only "$commit" -- $manifests) || refuse "cannot read commit $commit"
+    if [ -n "$found" ]; then
+      refuse "$local_ref -> $remote_ref: commit $(git rev-parse --short "$commit") contains $(echo $found). The secret manifests never leave this machine."
+    fi
+  done
+
+  command -v node >/dev/null 2>&1 || refuse "node is not installed, so the secret scan cannot run"
+  if ! printf '%s\n' $commits | env -u NODE_OPTIONS node "$root/scripts/check-secrets.mjs" --commits -; then
+    refuse "$local_ref -> $remote_ref: the secret scan above found something, or could not run."
+  fi
+done
+exit 0

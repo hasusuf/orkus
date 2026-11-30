@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The LaunchAgent of the nightly health check: it runs on the Mac at night.
+
+  This file is a TEMPLATE. Nothing installs it and nothing loads it. Replace the three placeholders first:
+    /ABSOLUTE/PATH/TO/PROJECT   the main tree of the project
+    /ABSOLUTE/PATH/TO/HOME      the home folder of the user (launchd does not expand ~, so the paths are absolute)
+    ISSUE_NUMBER                the tracking issue that gets the summary comment
+  The steps are in the header of scripts/github/nightly-health.mjs:
+    1. mkdir -p ~/Library/Logs/orkus-nightly-health
+    2. cp this file to ~/Library/LaunchAgents/dev.orkus.nightly-health.plist
+    3. launchctl bootstrap gui/<uid> ~/Library/LaunchAgents/dev.orkus.nightly-health.plist
+    4. sudo pmset repeat wakeorpoweron MTWRFSU 03:10:00   (one command, the owner runs it)
+    5. Docker stays open overnight.
+
+  It starts at 03:17 local time every day. It has no RunAtLoad and no KeepAlive: it never starts at login and never restarts.
+  caffeinate -i keeps the Mac awake while the script runs. env -u NODE_OPTIONS drops a preload of the shell that can break node.
+  The PATH must hold the folder of node and npm, and /usr/sbin (lsof): put the folder of your node first.
+  launchd runs the script of the branch that the main tree has checked out. The summary names that branch and its short commit.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.orkus.nightly-health</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-i</string>
+    <string>/usr/bin/env</string>
+    <string>-u</string>
+    <string>NODE_OPTIONS</string>
+    <string>PATH=/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>node</string>
+    <string>/ABSOLUTE/PATH/TO/PROJECT/scripts/github/nightly-health.mjs</string>
+    <string>--summary-issue</string>
+    <string>ISSUE_NUMBER</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/ABSOLUTE/PATH/TO/PROJECT</string>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>17</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/ABSOLUTE/PATH/TO/HOME/Library/Logs/orkus-nightly-health/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/ABSOLUTE/PATH/TO/HOME/Library/Logs/orkus-nightly-health/launchd.err.log</string>
+</dict>
+</plist>

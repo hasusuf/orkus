@@ -1,0 +1,63 @@
+name: Story or slice
+description: One buildable piece of an epic, for example a slice of a milestone. It carries the Build block that an agent starts from.
+labels:
+  - "type:feature"
+projects:
+  - "OWNER/1"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue for one piece of work that one build run can finish. Write short, simple sentences.
+
+        Title of a slice: `M1-S3: what the slice builds`. Title of another story: what a person can do after it ships.
+
+        A form cannot set the milestone, most labels, the parent or the board fields. After you create the issue: add the milestone, one `area:` label, one `priority:` label and the `app:` labels; add `risk:high` when the work touches money, payments, auth, RBAC or audit; make it a sub-issue of its epic; set Priority, Size and Track on the board. For a chore or a docs story, change the `type:` label.
+
+        The issue moves to Ready only when it meets the Definition of Ready (`docs/process/delivery-flow.md`, section 6). `node scripts/github/next-ready.mjs` reads the Build block and says what is missing.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What must be true when this work is done. One to three sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: scope_in
+    attributes:
+      label: Scope in
+      description: What this issue builds or changes. One bullet for each item.
+    validations:
+      required: true
+  - type: textarea
+    id: scope_out
+    attributes:
+      label: Scope out
+      description: What this issue does not build. Name the issue or the milestone that does.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance checks
+      description: How we know it works. Case ids from the QA test plan, or checks that a person can run. One checkbox for each check.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: build
+    attributes:
+      label: Build
+      description: "The arguments of the build run, one `key: value` line each. Replace every value in angle brackets. A value that is still in angle brackets counts as missing. `<issue>` stands for the number of this issue. A small chore or bug can be its own spec and test plan (`spec: #<issue>`, `cases: Done when`)."
+      value: |
+        slice: <the slice id, for example M2-S11, or none>
+        spec: <the path of the spec, or #<issue> when this issue is the spec>
+        section: <the heading of the spec section>
+        testPlan: <the path of the test plan, or #<issue>>
+        cases: <the case ids, for example M2-S11-*, or Done when>
+        acceptance: <the acceptance criteria ids, for example AC-S11-01 to AC-S11-07, or Done when>
+        risk: <normal or high>
+        base: <origin/milestone/<slug>, or origin/main>
+        branch: <slice/<issue>-<slug>, or fix/, chore/ or docs/ with <issue>-<slug>>
+    validations:
+      required: true

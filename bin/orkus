@@ -1,0 +1,356 @@
+#!/bin/sh
+# orkus: links the flow files of this clone into a project, or into the user profile of Claude Code.
+#
+#   orkus link <project> [--dry-run] [--force] [--tracked]   links the flow files into a project
+#   orkus link --user [--dry-run] [--force]                  links the agents and the workflows into ~/.claude
+#   orkus unlink <project> | --user [--dry-run]              removes the links that orkus made and that still point here
+#   orkus status [<project>]                                 what is linked, broken, missing or shadowed by a real file
+#   orkus init <project> [--dry-run]                         copies the sample project files that the project does not have
+#   orkus doctor                                             checks the requirements
+#   orkus version
+#
+# One clone serves every project: a link points at a file of this clone, so one "git pull" here updates them all.
+# It never replaces a real file or a link to another place without --force, and --force moves a real file to
+# <project>/.ork/replaced/ first. It removes a path only when that path is a symbolic link.
+# macOS and Linux. Windows is not supported.
+
+set -eu
+
+fail() { printf 'orkus: %s\n' "$1" >&2; exit "${2:-1}"; }
+say() { printf '%s\n' "$1"; }
+
+# The clone: the folder above bin/, also when this file is reached through a link
+self=$0
+while [ -L "$self" ]; do
+  dir=$(cd "$(dirname "$self")" && pwd -P)
+  self=$(readlink "$self")
+  case $self in /*) ;; *) self=$dir/$self ;; esac
+done
+CLONE=$(cd "$(dirname "$self")/.." && pwd -P)
+FLOW=$CLONE/flow
+[ -d "$FLOW/.claude/workflows" ] || fail "cannot find the flow folder next to this script (looked in $FLOW)"
+VERSION=$(cat "$CLONE/VERSION" 2>/dev/null || echo unknown)
+TAB=$(printf '\t')
+MARK_START='# orkus links: start (orkus link writes this block, orkus unlink removes it)'
+MARK_END='# orkus links: end'
+
+usage() { sed -n '2,11p' "$self" | sed 's/^# \{0,1\}//'; }
+
+# The absolute path of a file or a link, with its folder made real. The last part is not followed.
+canon() {
+  d=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  case $d in /) printf '/%s\n' "$(basename "$1")" ;; *) printf '%s/%s\n' "$d" "$(basename "$1")" ;; esac
+}
+# Where a link points, as an absolute path
+link_target() {
+  text=$(readlink "$1")
+  case $text in /*) canon "$text" 2>/dev/null || printf '%s\n' "$text" ;; *) canon "$(dirname "$1")/$text" 2>/dev/null || printf '%s\n' "$(dirname "$1")/$text" ;; esac
+}
+# The path of $2 as seen from the folder $1 (both absolute)
+relpath() {
+  common=$1; back=
+  while [ "$common" != / ] && [ "${2#"$common"/}" = "$2" ]; do common=$(dirname "$common"); back=../$back; done
+  if [ "$common" = / ]; then printf '%s%s\n' "$back" "${2#/}"; else printf '%s%s\n' "$back" "${2#"$common"/}"; fi
+}
+plain_path() { case $1 in *'"'*|*'\'*|*"$TAB"*|*'
+'*) return 1 ;; esac; return 0; }
+
+# The flow files that a project links, as paths inside flow/ (which are also the paths inside the project).
+# Test files are left out on purpose: a test runner of the project would follow the links and run them.
+project_list() {
+  (cd "$FLOW" && {
+    find .claude/agents -maxdepth 1 -type f -name '*.md'
+    find .claude/workflows -maxdepth 1 -type f \( -name '*.js' -o -name 'README.md' \)
+    find .claude/hooks -maxdepth 1 -type f -name '*.mjs'
+    find .githooks -maxdepth 1 -type f
+    find scripts/github -maxdepth 1 -type f ! -name '*.test.ts'
+    echo scripts/github/launchd
+    echo scripts/check-secrets.mjs
+    echo docs/process/delivery-flow.md
+    echo docs/ork/ork2-split-design.md
+  } | sort)
+}
+# What Claude Code reads from the user profile: the agents and the saved workflows
+user_list() {
+  (cd "$FLOW/.claude" && {
+    find agents -maxdepth 1 -type f -name '*.md'
+    find workflows -maxdepth 1 -type f -name '*.js'
+  } | sort)
+}
+# The sample project files that orkus init copies when the project has none
+sample_list() {
+  (cd "$FLOW" && {
+    echo .claude/settings.json
+    find .claude/products -maxdepth 1 -type f -name '*.md'
+    echo .claude/data/escapes.md
+    find .github -type f
+    echo .secrets-allowlist
+    echo docs/releases/history.md
+  } | sort)
+}
+
+DRY=0; FORCE=0; TRACKED=0; USER_MODE=0; TARGET=
+parse() {
+  for arg in "$@"; do
+    case $arg in
+      --dry-run) DRY=1 ;;
+      --force) FORCE=1 ;;
+      --tracked) TRACKED=1 ;;
+      --user) USER_MODE=1 ;;
+      -*) fail "unknown option: $arg" 2 ;;
+      *) [ -z "$TARGET" ] || fail "one project path only" 2; TARGET=$arg ;;
+    esac
+  done
+}
+
+# Sets ROOT (where the links go), SRC (where they point), STATE (the folder of links.json) and LIST
+setup() {
+  if [ "$USER_MODE" = 1 ]; then
+    [ -z "$TARGET" ] || fail "give a project path or --user, not both" 2
+    [ "$TRACKED" = 0 ] || fail "--tracked is for a project" 2
+    ROOT=${CLAUDE_CONFIG_DIR:-${HOME:?}/.claude}
+    SRC=$FLOW/.claude
+    STATE=${ORKUS_STATE_DIR:-${HOME:?}/.ork}
+    MODE=user
+    LIST=$(user_list)
+  else
+    [ -n "$TARGET" ] || fail "give the path of a project, or --user" 2
+    [ -d "$TARGET" ] || fail "not a folder: $TARGET"
+    ROOT=$(cd "$TARGET" && pwd -P)
+    case $ROOT/ in "$CLONE"/*) fail "the project is this clone, or a folder inside it" ;; esac
+    SRC=$FLOW
+    STATE=$ROOT/.ork
+    MODE=project
+    LIST=$(project_list)
+  fi
+  plain_path "$ROOT" || fail "the path holds a quote, a backslash, a tab or a line break: $ROOT"
+  plain_path "$CLONE" || fail "the path of the clone holds a quote, a backslash, a tab or a line break: $CLONE"
+}
+
+# The state of one path of the list: linked, missing, override (a real file), foreign (a link to another place), broken
+state_of() {
+  dest=$ROOT/$1; want=$SRC/$1
+  if [ -L "$dest" ]; then
+    now=$(link_target "$dest")
+    if [ "$now" = "$want" ]; then if [ -e "$dest" ]; then echo linked; else echo broken; fi
+    elif [ ! -e "$dest" ]; then echo broken
+    else echo foreign; fi
+  elif [ -e "$dest" ]; then echo override
+  else echo missing; fi
+}
+
+write_state() {
+  # $1: the file with one linked path per line
+  mkdir -p "${STATE:?}"
+  out=$STATE/links.json
+  {
+    printf '{\n  "tool": "orkus",\n  "version": "%s",\n  "mode": "%s",\n  "tracked": %s,\n  "clone": "%s",\n  "root": "%s",\n  "links": [\n' "$VERSION" "$MODE" "$([ "$TRACKED" = 1 ] && echo true || echo false)" "$CLONE" "$ROOT"
+    count=$(wc -l < "$1" | tr -d ' '); n=0
+    while IFS= read -r rel; do
+      n=$((n + 1)); comma=,; [ "$n" = "$count" ] && comma=
+      printf '    {"path": "%s", "target": "%s"}%s\n' "$rel" "$SRC/$rel" "$comma"
+    done < "$1"
+    printf '  ]\n}\n'
+  } > "$out.new"
+  mv "$out.new" "$out"
+}
+# The recorded links of links.json, as "path<TAB>target" lines
+read_state() {
+  [ -f "$STATE/links.json" ] || return 0
+  sed -n 's/^ *{"path": "\(.*\)", "target": "\(.*\)"},\{0,1\}$/\1'"$TAB"'\2/p' "$STATE/links.json"
+}
+
+# The local exclude file of the project's git, or nothing when the project is no git work tree
+exclude_file() {
+  file=$(git -C "$ROOT" rev-parse --git-path info/exclude 2>/dev/null) || return 0
+  case $file in /*) printf '%s\n' "$file" ;; *) printf '%s/%s\n' "$ROOT" "$file" ;; esac
+}
+drop_block() {
+  # $1: the exclude file. Removes the orkus block.
+  [ -f "$1" ] || return 0
+  grep -qF "$MARK_START" "$1" || return 0
+  awk -v s="$MARK_START" -v e="$MARK_END" '$0 == s { skip = 1; next } $0 == e { skip = 0; next } !skip { print }' "$1" > "$1.orkus-new"
+  mv "$1.orkus-new" "$1"
+}
+write_block() {
+  # $1: the exclude file, $2: the file with one linked path per line
+  mkdir -p "$(dirname "$1")"
+  drop_block "$1"
+  {
+    printf '%s\n/.ork/\n' "$MARK_START"
+    sed 's|^|/|' "$2"
+    printf '%s\n' "$MARK_END"
+  } >> "$1"
+}
+
+cmd_link() {
+  parse "$@"; setup
+  made=0; kept=0; skipped=0; replaced=0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/orkus-links.XXXXXX")
+  say "orkus $VERSION: link $MODE $ROOT -> $SRC$([ "$DRY" = 1 ] && echo ' (dry run: nothing is written)')"
+  for rel in $LIST; do
+    dest=$ROOT/$rel; want=$SRC/$rel
+    if [ "$TRACKED" = 1 ]; then text=$(relpath "$(dirname "$dest")" "$want"); else text=$want; fi
+    case $(state_of "$rel") in
+      linked)
+        kept=$((kept + 1)); echo "$rel" >> "$tmp" ;;
+      missing)
+        made=$((made + 1)); echo "$rel" >> "$tmp"
+        if [ "$DRY" = 1 ]; then say "  would link  $rel"; else mkdir -p "$(dirname "$dest")"; ln -s "$text" "$dest"; say "  linked      $rel"; fi ;;
+      override)
+        if [ "$FORCE" = 1 ]; then
+          replaced=$((replaced + 1)); echo "$rel" >> "$tmp"
+          if [ "$DRY" = 1 ]; then say "  would replace  $rel (the real file moves to .ork/replaced/$rel)"
+          else
+            mkdir -p "$(dirname "${STATE:?}/replaced/$rel")"
+            mv "$dest" "$STATE/replaced/$rel"
+            ln -s "$text" "$dest"; say "  replaced    $rel (the real file is now $STATE/replaced/$rel)"
+          fi
+        else skipped=$((skipped + 1)); say "  SKIPPED     $rel: a real file is there (a project override). Use --force to replace it."; fi ;;
+      foreign|broken)
+        if [ "$FORCE" = 1 ]; then
+          replaced=$((replaced + 1)); echo "$rel" >> "$tmp"
+          if [ "$DRY" = 1 ]; then say "  would relink  $rel (now a link to $(readlink "$dest"))"
+          else [ -L "$dest" ] && rm -- "$dest"; ln -s "$text" "$dest"; say "  relinked    $rel"; fi
+        else skipped=$((skipped + 1)); say "  SKIPPED     $rel: a link to another place is there ($(readlink "$dest")). Use --force to replace it."; fi ;;
+    esac
+  done
+  say "$made new, $kept already linked, $replaced replaced, $skipped skipped."
+  if [ "$DRY" = 0 ]; then
+    write_state "$tmp"
+    say "Wrote $STATE/links.json."
+    if [ "$MODE" = project ]; then
+      ex=$(exclude_file)
+      if [ -z "$ex" ]; then say "The project is no git work tree, so no exclude file was written."
+      elif [ "$TRACKED" = 1 ]; then drop_block "$ex"; say "--tracked: the links are relative, and git sees them. Commit them only when every clone of the project has this clone at the same relative place."
+      else write_block "$ex" "$tmp"; say "Added the linked paths to $ex (local, never committed), so git does not see them."; fi
+    fi
+  fi
+  rm -f -- "$tmp"
+  if [ "$MODE" = project ]; then
+    say "Next: orkus init $ROOT (sample project files), then read PORTING.md. Every workflow run needs the arg main: \"$ROOT\"."
+  else
+    say "Next: orkus link <project> for each project. The workflows run the flow scripts of the project, so the user links alone are not enough."
+  fi
+}
+
+cmd_unlink() {
+  parse "$@"; setup
+  [ -f "$STATE/links.json" ] || fail "no $STATE/links.json: orkus made no links here"
+  removed=0; left=0
+  say "orkus $VERSION: unlink $MODE $ROOT$([ "$DRY" = 1 ] && echo ' (dry run: nothing is removed)')"
+  read_state > "$STATE/links.list"
+  while IFS="$TAB" read -r rel target; do
+    dest=$ROOT/$rel
+    if [ ! -L "$dest" ]; then
+      left=$((left + 1)); if [ -e "$dest" ]; then say "  left        $rel: a real file now"; else say "  gone        $rel"; fi
+      continue
+    fi
+    now=$(link_target "$dest")
+    case $now in
+      "$CLONE"/*)
+        removed=$((removed + 1))
+        if [ "$DRY" = 1 ]; then say "  would remove  $rel"
+        else
+          rm -- "$dest"; say "  removed     $rel"
+          # The folders that held only links go too: rmdir removes a folder only when it is empty
+          d=$(dirname "$dest")
+          while [ "$d" != "$ROOT" ] && [ "${d#"$ROOT"/}" != "$d" ] && rmdir "$d" 2>/dev/null; do d=$(dirname "$d"); done
+        fi ;;
+      *) left=$((left + 1)); say "  left        $rel: the link points to another place ($now)" ;;
+    esac
+  done < "$STATE/links.list"
+  rm -f -- "$STATE/links.list"
+  if [ "$DRY" = 0 ]; then
+    rm -f -- "$STATE/links.json"
+    if [ "$MODE" = project ]; then ex=$(exclude_file); [ -z "$ex" ] || drop_block "$ex"; fi
+    rmdir "$STATE" 2>/dev/null || true
+  fi
+  say "$removed removed, $left left."
+}
+
+cmd_status() {
+  parse "$@"
+  say "orkus $VERSION, clone $CLONE"
+  say "commit $(git -C "$CLONE" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  for mode in user project; do
+    if [ "$mode" = user ]; then USER_MODE=1; saved=$TARGET; TARGET=; else USER_MODE=0; TARGET=${saved:-}; [ -n "$TARGET" ] || continue; fi
+    setup
+    say ""
+    say "$MODE: $ROOT"
+    [ -f "$STATE/links.json" ] || say "  (no links.json: orkus link was not run here)"
+    for rel in $LIST; do
+      st=$(state_of "$rel")
+      case $st in
+        linked) n_linked=$((${n_linked:-0} + 1)) ;;
+        missing) say "  missing   $rel" ;;
+        override) say "  override  $rel (a real file shadows the flow file)" ;;
+        foreign) say "  foreign   $rel (a link to $(readlink "$ROOT/$rel"))" ;;
+        broken) say "  BROKEN    $rel (a link to $(readlink "$ROOT/$rel"))" ;;
+      esac
+    done
+    # A recorded link whose flow file is gone from the clone
+    read_state | while IFS="$TAB" read -r rel target; do
+      [ -e "$target" ] || say "  BROKEN    $rel (the flow file is gone from the clone: $target)"
+    done
+    say "  linked: ${n_linked:-0} of $(printf '%s\n' "$LIST" | wc -l | tr -d ' ')"
+    n_linked=0
+  done
+}
+
+cmd_init() {
+  parse "$@"; [ "$USER_MODE" = 0 ] || fail "init is for a project" 2
+  setup
+  say "orkus $VERSION: sample project files for $ROOT$([ "$DRY" = 1 ] && echo ' (dry run: nothing is written)')"
+  for rel in $(sample_list); do
+    dest=$ROOT/$rel
+    if [ -e "$dest" ] || [ -L "$dest" ]; then say "  kept        $rel (the project has one)"
+    elif [ "$DRY" = 1 ]; then say "  would copy  $rel"
+    else mkdir -p "$(dirname "$dest")"; cp "$FLOW/$rel" "$dest"; say "  copied      $rel"; fi
+  done
+  say "These files are yours: edit them. $CLONE/templates holds an empty product context, the CLAUDE.md section and a project.json skeleton to fill in by hand."
+}
+
+version_ge() { # $1 >= $2, for dotted numbers
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$2" ]
+}
+cmd_doctor() {
+  bad=0
+  check() { # name, required (1 or 0), why
+    if command -v "$1" >/dev/null 2>&1; then say "  ok       $1: $(command -v "$1")"
+    elif [ "$2" = 1 ]; then say "  MISSING  $1: $3"; bad=1
+    else say "  missing  $1: $3"; fi
+  }
+  say "orkus $VERSION, clone $CLONE"
+  check git 1 "the flow works on git work trees"
+  check node 1 "the flow scripts are node scripts (node 22 or later)"
+  check gh 0 "the board scripts and the label read of ork-build need the GitHub CLI"
+  check docker 0 "gate 3, the db suite, starts a database container"
+  check claude 0 "Claude Code runs the workflows"
+  if command -v node >/dev/null 2>&1; then
+    v=$(node --version 2>/dev/null | sed 's/^v//')
+    if version_ge "$v" 22.0.0; then say "  ok       node $v"; else say "  OLD      node $v: the flow was run on node 22"; bad=1; fi
+  fi
+  if command -v claude >/dev/null 2>&1; then
+    v=$(claude --version 2>/dev/null | sed -n 's/^\([0-9][0-9.]*\).*/\1/p' | head -1)
+    if [ -z "$v" ]; then say "  unknown  the version of Claude Code (claude --version gave no number)"
+    elif version_ge "$v" 2.1.326; then say "  ok       Claude Code $v (the floor is 2.1.326)"
+    else say "  OLD      Claude Code $v: the floor is 2.1.326"; bad=1; fi
+  fi
+  if [ -d "$CLONE/node_modules/vitest" ]; then say "  ok       the test packages of the clone are installed"
+  else say "  note     the clone has no node_modules: run npm install here only to run the tests of the flow itself"; fi
+  [ "$bad" = 0 ] || exit 1
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case $cmd in
+  link) cmd_link "$@" ;;
+  unlink) cmd_unlink "$@" ;;
+  status) cmd_status "$@" ;;
+  init) cmd_init "$@" ;;
+  doctor) cmd_doctor ;;
+  version|--version) say "$VERSION" ;;
+  ''|help|-h|--help) usage ;;
+  *) fail "unknown command: $cmd (try orkus help)" 2 ;;
+esac

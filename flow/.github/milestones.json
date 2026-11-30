@@ -1,0 +1,12 @@
+{
+  "milestones": [
+    {"title": "Shop M1: catalog and accounts", "description": "Sample milestone, row M1.", "branch": "milestone/shop-m1"},
+    {"title": "Shop M2: paid checkout", "description": "Sample milestone, row M2.", "branch": "milestone/shop-m2"},
+    {"title": "Shop M2b: order tracking", "description": "Sample milestone, row M2, the second release.", "branch": "milestone/shop-m2b"},
+    {"title": "Shop M3: returns", "description": "Sample milestone, row M3.", "branch": "milestone/shop-m3"},
+    {"title": "Shop M4: subscriptions", "description": "Sample milestone, row M4.", "branch": "milestone/shop-m4"},
+    {"title": "Site M1: the redesign", "description": "Sample milestone of the public site.", "branch": "milestone/site-m1"},
+    {"title": "v1.7.0", "description": "Sample release milestone from main. No milestone branch: its PRs go into main."},
+    {"title": "v1.7.1", "description": "Sample release milestone from main. No milestone branch: its PRs go into main."}
+  ]
+}

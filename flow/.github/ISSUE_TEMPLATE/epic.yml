@@ -1,0 +1,56 @@
+name: Epic
+description: The parent of a milestone or of a track. Its stories and slices are its sub-issues.
+labels:
+  - "type:epic"
+projects:
+  - "OWNER/1"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Two kinds. A milestone epic is the parent of the slices of one milestone. Title: `M<n>: <name> (<product>)`, for example `M2: the paid checkout (shop)`. A track epic is the parent of the work of one track that is outside a milestone. Title: `<Track>: <name> (track)`, for example `Flow: the delivery flow and its tools (track)`.
+
+        A form cannot set the milestone, most labels or the board fields. After you create the epic: add the milestone (none for a track epic), the `area:` and `app:` labels, one `priority:` label and `risk:high` when a story needs it; set Priority and Track on the board (an epic has no Size); then add each story as a sub-issue, in build order. The sub-issue order is the build order that `scripts/github/next-ready.mjs` follows.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What is true for the user or the team when the epic is done. One to three sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: The stories or slices, in build order. One bullet for each, with its issue when it exists. Name the spec sections when there is a spec.
+    validations:
+      required: true
+  - type: textarea
+    id: scope_out
+    attributes:
+      label: Not in this epic
+      description: What this epic does not build. Name the epic, the milestone or the issue that does.
+    validations:
+      required: true
+  - type: textarea
+    id: release
+    attributes:
+      label: Release
+      description: How the work ships. A milestone epic names its milestone, its branch `milestone/<slug>` and its release. A track epic says that each story ships in the release of its own milestone, or with no release for process work.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The release gates or the checks that close the epic. One checkbox for each.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Blockers and decisions
+      description: Open decisions for the owner (with their D ids), and what blocks the epic from outside the team. Write "None" when there is none.
+    validations:
+      required: true

@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u NODE_OPTIONS node \"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/block-uninstalled-runners.mjs",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u NODE_OPTIONS node \"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/read-only-checkers.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

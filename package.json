@@ -1,0 +1,16 @@
+{
+  "name": "orkus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A build and verify flow for Claude Code: workflows, agents, gates and flow scripts, linked into each project from one clone",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "vitest": "5.0.3",
+    "yaml": "2.9.1"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "testGlobs": [
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.spec.ts",
+    "**/*.spec.tsx"
+  ],
+  "skipOnlyPattern": "\\b(?:x(?:it|describe|test)\\s*\\(|(?:test|it|describe)(?:\\.[A-Za-z]+)*\\.(?:skip|only|fixme)\\s*\\(|(?:test|it|describe)(?:\\.[A-Za-z]+)*\\.(?:skipIf|runIf)\\(\\s*(?:true|false)\\s*\\)\\s*\\()",
+  "ciGlobs": [
+    ".github/**",
+    ".githooks/**"
+  ],
+  "flowGlobs": [
+    ".claude/workflows/**",
+    ".claude/agents/**",
+    ".claude/hooks/**"
+  ],
+  "flowLabels": {
+    "all": [],
+    "any": [
+      "area:testing",
+      "area:infra"
+    ]
+  },
+  "lockfiles": {
+    "package-lock.json": "package.json",
+    "pnpm-lock.yaml": "package.json"
+  },
+  "allowlistFile": ".secrets-allowlist",
+  "allowlistMinFields": 3,
+  "maxFileBytes": 1048576
+}

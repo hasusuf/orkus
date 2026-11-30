@@ -1,0 +1,8 @@
+#!/bin/sh
+# pre-commit: refuses a commit that holds a git conflict marker (a line that starts with seven "<" or seven ">" and a space) in a staged
+# text file (one hand merge committed them). Turn it on once per clone: git config core.hooksPath .githooks
+# The same check runs as a rule of the scope gate (scripts/github/ork-scope.mjs, rule conflict-markers).
+# Test: scripts/github/conflict-markers.test.ts.
+root=$(git rev-parse --show-toplevel) || exit 1
+command -v node >/dev/null 2>&1 || { echo "pre-commit: node is not installed, so the conflict marker check cannot run" >&2; exit 1; }
+exec env -u NODE_OPTIONS node "$root/scripts/github/conflict-markers.mjs" --staged

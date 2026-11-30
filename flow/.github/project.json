@@ -1,0 +1,125 @@
+{
+  "owner": "OWNER",
+  "number": 1,
+  "title": "Project board",
+  "description": "Issues of the repository by delivery stage",
+  "readme": "Tracks every issue of the repository. Status follows the delivery flow in docs/process/delivery-flow.md: Backlog, Ready, In progress, In review, QA validation, Decision, Done. Priority (the same as the priority label), Size and Track sit next to Status. An issue is Ready only when it meets the Definition of Ready (delivery flow, section 6). The orchestrator adds each new issue, moves its Status at each step, and picks the next item with scripts/github/next-ready.mjs. A closed issue moves to Done by itself.",
+  "repo": "OWNER/REPO",
+  "statusOptions": [
+    {
+      "name": "Backlog",
+      "color": "GRAY",
+      "description": "Planned. Not ready to start."
+    },
+    {
+      "name": "Ready",
+      "color": "BLUE",
+      "description": "Meets the Definition of Ready. It waits for its turn."
+    },
+    {
+      "name": "In progress",
+      "color": "YELLOW",
+      "description": "An agent builds or fixes it."
+    },
+    {
+      "name": "In review",
+      "color": "ORANGE",
+      "description": "The PR is open: gates and judge."
+    },
+    {
+      "name": "QA validation",
+      "color": "PURPLE",
+      "description": "Merged or on the test environment: QA, the security pass, the designer verdict or the live proof."
+    },
+    {
+      "name": "Decision",
+      "color": "RED",
+      "description": "Needs a person: a decision, a text approval, an OK or a go."
+    },
+    {
+      "name": "Done",
+      "color": "GREEN",
+      "description": "Merged or closed, with the loop closed."
+    }
+  ],
+  "fields": [
+    {
+      "name": "Priority",
+      "description": "The same as the priority label of the issue. The views sort by it.",
+      "options": [
+        {
+          "name": "P0",
+          "color": "RED",
+          "description": "Urgent: security, money or data loss. Label priority:p0."
+        },
+        {
+          "name": "P1",
+          "color": "YELLOW",
+          "description": "Next release. Label priority:p1."
+        },
+        {
+          "name": "P2",
+          "color": "GRAY",
+          "description": "Later. Label priority:p2."
+        }
+      ]
+    },
+    {
+      "name": "Size",
+      "description": "The build effort. Split anything bigger than L before it is Ready.",
+      "options": [
+        {
+          "name": "S",
+          "color": "GREEN",
+          "description": "One work package, or under half a day of spec or content work."
+        },
+        {
+          "name": "M",
+          "color": "YELLOW",
+          "description": "Two or three work packages in one build run, or about a day of spec work."
+        },
+        {
+          "name": "L",
+          "color": "ORANGE",
+          "description": "Four work packages, the most one build run takes, or two to three days."
+        }
+      ]
+    },
+    {
+      "name": "Track",
+      "description": "The stream of work. Each track has an epic for its work outside a milestone.",
+      "options": [
+        {
+          "name": "Shop",
+          "color": "BLUE",
+          "description": "Sample track: the shop product and its milestones."
+        },
+        {
+          "name": "Site",
+          "color": "GREEN",
+          "description": "Sample track: the public site."
+        },
+        {
+          "name": "Billing",
+          "color": "YELLOW",
+          "description": "Sample track: customers, invoices and billing automation."
+        },
+        {
+          "name": "Security",
+          "color": "RED",
+          "description": "Advisories, hardening and security fixes."
+        },
+        {
+          "name": "Flow",
+          "color": "GRAY",
+          "description": "The delivery flow: workflows, gates, scripts and test tools."
+        },
+        {
+          "name": "Platform",
+          "color": "ORANGE",
+          "description": "Shared app code outside a product."
+        }
+      ]
+    }
+  ]
+}

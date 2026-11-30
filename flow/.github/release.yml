@@ -1,0 +1,30 @@
+# Categories of the generated release notes. A PR goes in the first category that matches one of its labels.
+# The type: label of the PR decides. "Other changes" catches a PR that has no type: label, so no PR drops out of the notes.
+changelog:
+  exclude:
+    labels:
+      - "duplicate"
+      - "wontfix"
+  categories:
+    - title: Milestones
+      labels:
+        - "type:epic"
+    - title: Security
+      labels:
+        - "type:security"
+    - title: Features
+      labels:
+        - "type:feature"
+    - title: Fixes
+      labels:
+        - "type:bug"
+    - title: Docs and design
+      labels:
+        - "type:docs"
+        - "type:spec"
+    - title: Maintenance
+      labels:
+        - "type:chore"
+    - title: Other changes
+      labels:
+        - "*"

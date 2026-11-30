@@ -1,0 +1,42 @@
+{
+  "labels": [
+    { "name": "type:feature", "color": "1D76DB", "description": "New capability or a change in behavior" },
+    { "name": "type:bug", "color": "D73A4A", "description": "Something does not work as specified" },
+    { "name": "type:security", "color": "B60205", "description": "Security issue or hardening" },
+    { "name": "type:chore", "color": "C5DEF5", "description": "Maintenance, dependencies, tooling or refactor" },
+    { "name": "type:docs", "color": "0075CA", "description": "ADRs, process and other docs" },
+    { "name": "type:spec", "color": "5319E7", "description": "Design work: ADR drafts, specs and test plans" },
+    { "name": "type:epic", "color": "3E4B9E", "description": "Epic: the parent issue of a milestone. Its slices are sub-issues" },
+
+    { "name": "app:site", "color": "0E8A16", "description": "The public pages" },
+    { "name": "app:backoffice", "color": "006B75", "description": "The back office and its APIs" },
+
+    { "name": "area:shop", "color": "BFDADC", "description": "Sample area: the shop product" },
+    { "name": "area:site", "color": "BFDADC", "description": "Sample area: the public site" },
+    { "name": "area:billing", "color": "BFDADC", "description": "Sample area: customers, invoices and billing automation" },
+    { "name": "area:auth", "color": "BFDADC", "description": "Sign in, sessions, roles and users" },
+    { "name": "area:email", "color": "BFDADC", "description": "Outgoing email: the send gate, templates and webhooks" },
+    { "name": "area:infra", "color": "BFDADC", "description": "Kubernetes, Garden, Docker, deploy scripts and storage" },
+    { "name": "area:testing", "color": "BFDADC", "description": "E2E and unit test suites, test support code and the 9 gates" },
+
+    { "name": "priority:p0", "color": "E11D21", "description": "Urgent: security, money or data loss. Enters the current release even after the scope freeze" },
+    { "name": "priority:p1", "color": "FBCA04", "description": "Next release" },
+    { "name": "priority:p2", "color": "FEF2C0", "description": "Later" },
+
+    { "name": "risk:high", "color": "D93F0B", "description": "Touches money, payments, auth, RBAC or audit. Engineer on Opus and a security review" },
+
+    { "name": "needs:owner", "color": "7057FF", "description": "Waits for the owner: a decision, a text approval or a production go" },
+    { "name": "blocked", "color": "000000", "description": "Waits on something outside the team: vendor, infra or access" },
+    { "name": "status:garden", "color": "2EA44F", "description": "Deployed on the test environment and in verification" },
+
+    { "name": "source:qa", "color": "D4C5F9", "description": "Found by QA" },
+    { "name": "source:review", "color": "D4C5F9", "description": "Found by the judge or the security review" },
+    { "name": "source:bot", "color": "D4C5F9", "description": "Found by a test bot on production" },
+    { "name": "source:monitoring", "color": "D4C5F9", "description": "From an error monitoring issue" },
+    { "name": "source:owner", "color": "D4C5F9", "description": "Asked by the owner" },
+
+    { "name": "duplicate", "color": "CFD3D7", "description": "This issue or pull request already exists" },
+    { "name": "wontfix", "color": "FFFFFF", "description": "This will not be worked on" }
+  ],
+  "delete": ["bug", "documentation", "enhancement", "good first issue", "help wanted", "invalid", "question"]
+}

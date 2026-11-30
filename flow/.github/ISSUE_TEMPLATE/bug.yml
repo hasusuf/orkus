@@ -1,0 +1,70 @@
+name: Bug or finding
+description: Something does not work as specified, or a finding from QA, a review, a test bot, error monitoring or the owner
+labels:
+  - "type:bug"
+projects:
+  - "OWNER/1"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep secrets, customer data and client IP addresses out of this issue. Name an error monitoring issue by its short id. Do not paste its event data.
+
+        A form cannot set the milestone or most labels. After you create the issue, add the milestone, one `area:` label, one `priority:` label, the `app:` labels and the `source:` label that matches the source below.
+
+        Before the fix moves to Ready, the orchestrator makes the issue a sub-issue of its epic, sets Priority, Size and Track on the board, and adds a `### Build` section with the lines of the story form (the Definition of Ready, `docs/process/delivery-flow.md`, section 6).
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: What you saw, and where (page, route or job). One to three sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What the spec, the ADR or the test plan says must happen. Give the case id when there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: How to see it again. Numbered steps. Name the persona and the environment (local, Garden or production).
+      placeholder: "1. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Error text, a test name with its output, a trace path, an error monitoring short id, or a log line without personal data. Never paste a secret.
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source
+      description: Who found it. The orchestrator adds the matching `source:` label.
+      options:
+        - QA
+        - Review (judge, security review or designer verdict)
+        - Test bot on production
+        - Error monitoring
+        - Owner
+        - Other (no source label)
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: How bad it is. CRITICAL means security, money or data loss. The orchestrator sets the priority label.
+      options:
+        - CRITICAL
+        - HIGH
+        - MEDIUM
+        - LOW
+    validations:
+      required: true
