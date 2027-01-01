@@ -1034,6 +1034,9 @@ const scopeArgs = scopeFrom + ' HEAD' + (scopeLabels.length > 0 ? ' --labels ' +
 // file and every module it imports), extracted outside the worktree, so a slice cannot relax or edit its own gate in its diff. Only when
 // the base has no ork-scope.mjs (the first version of the gate) does it run the copy of the slice, and it says so on stderr.
 const scopeBaseRef = base || 'origin/main'
+// A project that links the flow scripts may track only its own copy of the rules file. A linked script reads the rules next to its real
+// path, in the clone, so the command passes the rules of the base commit with --rules. It never takes them from the slice. Only a real file
+// counts (git mode 100...): a tracked link holds a path, not rules.
 // A base ref that does not resolve is BLOCKED (exit 2, a line {"error":...}), never the bootstrap: git cat-file
 // also fails for an unknown ref, and the slice copy of the script must not run as if the base had no gate.
 // Judge finding N2: the base copy of the script parses the flags, so a new gate 9 flag must land in the base before this command passes it.
@@ -1044,7 +1047,8 @@ const scopeBaseRef = base || 'origin/main'
 const SCOPE_COMPACT_JS = 'const t=require("fs").readFileSync(process.argv[1],"utf8");const l=t.split(String.fromCharCode(10)).find(x=>x.startsWith("{"));if(l){const j=JSON.parse(l);console.log("ork-scope-line: "+JSON.stringify({range:j.range,pass:j.pass,planCount:j.planCount,planHash:j.planHash,failures:(j.failures||[]).length,warnings:(j.warnings||[]).length,error:j.error}))}'
 const scopeCommand = 'd=$(mktemp -d) && if ! git rev-parse --verify --quiet "' + scopeBaseRef + '^{commit}" >/dev/null 2>&1; then echo \'{"error":"gate 9 blocked: the base ref ' + scopeBaseRef + ' does not resolve"}\' > "$d/out"; rc=2; ' +
   'elif git cat-file -e ' + scopeBaseRef + ':scripts/github/ork-scope.mjs 2>/dev/null; then git archive ' + scopeBaseRef + ' scripts/github | tar -x -C "$d" && node "$d/scripts/github/ork-scope.mjs" ' + scopeArgs + ' > "$d/out"' +
-  '; rc=$?; else echo "bootstrap: the base has no scope gate" >&2; node scripts/github/ork-scope.mjs ' + scopeArgs + ' > "$d/out"; rc=$?; fi; ' +
+  '; rc=$?; else echo "bootstrap: the base has no scope gate" >&2; set --; case "$(git ls-tree ' + scopeBaseRef + ' scripts/github/ork-scope-rules.json)" in 100*) git show ' + scopeBaseRef + ':scripts/github/ork-scope-rules.json > "$d/rules.json"; set -- --rules "$d/rules.json";; esac; ' +
+  'node scripts/github/ork-scope.mjs ' + scopeArgs + ' "$@" > "$d/out"; rc=$?; fi; ' +
   'cat "$d/out"; node -e \'' + SCOPE_COMPACT_JS + '\' "$d/out"; rm -rf "${d:?}"; exit $rc'
 // A gate 9 PASS must show the final result line of the script. The line is checked in code (checkScopeGate).
 // The line holds the range of this run (<from>...HEAD), so an old line of another run is not accepted.

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
@@ -2404,7 +2404,7 @@ describe("ork-build scope gate 9", () => {
   /** The gate 9 command of the brief (judge F1, round 2): the gate runs from a copy of the base commit, the slice copy only for a base with no gate */
   const compactJs = 'const t=require("fs").readFileSync(process.argv[1],"utf8");const l=t.split(String.fromCharCode(10)).find(x=>x.startsWith("{"));if(l){const j=JSON.parse(l);console.log("ork-scope-line: "+JSON.stringify({range:j.range,pass:j.pass,planCount:j.planCount,planHash:j.planHash,failures:(j.failures||[]).length,warnings:(j.warnings||[]).length,error:j.error}))}';
   const scopeCmd = (baseRef: string, from: string, tail: string) =>
-    `d=$(mktemp -d) && if ! git rev-parse --verify --quiet "${baseRef}^{commit}" >/dev/null 2>&1; then echo '{"error":"gate 9 blocked: the base ref ${baseRef} does not resolve"}' > "$d/out"; rc=2; elif git cat-file -e ${baseRef}:scripts/github/ork-scope.mjs 2>/dev/null; then git archive ${baseRef} scripts/github | tar -x -C "$d" && node "$d/scripts/github/ork-scope.mjs" ${from} HEAD${tail} > "$d/out"; rc=$?; else echo "bootstrap: the base has no scope gate" >&2; node scripts/github/ork-scope.mjs ${from} HEAD${tail} > "$d/out"; rc=$?; fi; cat "$d/out"; node -e '${compactJs}' "$d/out"; rm -rf "\${d:?}"; exit $rc`;
+    `d=$(mktemp -d) && if ! git rev-parse --verify --quiet "${baseRef}^{commit}" >/dev/null 2>&1; then echo '{"error":"gate 9 blocked: the base ref ${baseRef} does not resolve"}' > "$d/out"; rc=2; elif git cat-file -e ${baseRef}:scripts/github/ork-scope.mjs 2>/dev/null; then git archive ${baseRef} scripts/github | tar -x -C "$d" && node "$d/scripts/github/ork-scope.mjs" ${from} HEAD${tail} > "$d/out"; rc=$?; else echo "bootstrap: the base has no scope gate" >&2; set --; case "$(git ls-tree ${baseRef} scripts/github/ork-scope-rules.json)" in 100*) git show ${baseRef}:scripts/github/ork-scope-rules.json > "$d/rules.json"; set -- --rules "$d/rules.json";; esac; node scripts/github/ork-scope.mjs ${from} HEAD${tail} "$@" > "$d/out"; rc=$?; fi; cat "$d/out"; node -e '${compactJs}' "$d/out"; rm -rf "\${d:?}"; exit $rc`;
   const planOf = (...lists: string[][]) => ({ packages: lists.map((files, i) => ({ id: `P${i + 1}`, title: "t", kind: "logic", critical: false, files, read: ["x"], brief: "b" })) });
   /** What the gate runner gives for gate 9: the JSON line copied into the gate */
   const gate9 = (files: string[], change: Record<string, unknown> = {}) => ({ number: 9, command: "node scripts/github/ork-scope.mjs", result: "PASS", note: "ork-scope: PASS, range origin/milestone/shop-m1...HEAD, 7 rules checked, 3 files", scopeLine: scopeJsonLine("origin/milestone/shop-m1...HEAD", files), ...change });
@@ -2473,6 +2473,68 @@ describe("ork-build scope gate 9", () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toContain("bootstrap: the base has no scope gate");
       expect(JSON.parse(result.stdout.split("\n")[0]).pass).toBe(true);
+    });
+
+    describe("a project that links the scripts and tracks its own rules file (PORTING.md, item 14)", () => {
+      const SCRIPTS = ["ork-scope.mjs", "diff-paths.mjs", "conflict-markers.mjs", "db-tests-by-impact.mjs"];
+      const defaults = JSON.parse(readFileSync(path.join(root, "scripts/github/ork-scope-rules.json"), "utf8"));
+      const RULES = "scripts/github/ork-scope-rules.json";
+      /** The base tracks `baseRules` (a text, or a link to the clone when null), the scripts are untracked links into the clone, and the slice adds a file of 2000 bytes */
+      const linked = async (baseRules: string | null, sliceRules?: string) => {
+        const dir = mkdtempSync(path.join(tmpdir(), "ork-scope-linked-"));
+        scopeDirs.push(dir);
+        sh(dir, "git init -q -b main");
+        mkdirSync(path.join(dir, "scripts/github"), { recursive: true });
+        for (const f of SCRIPTS) symlinkSync(path.join(root, "scripts/github", f), path.join(dir, "scripts/github", f));
+        writeFileSync(path.join(dir, ".git/info/exclude"), SCRIPTS.map((f) => `/scripts/github/${f}\n`).join(""));
+        if (baseRules === null) symlinkSync(path.join(root, RULES), path.join(dir, RULES));
+        else writeFileSync(path.join(dir, RULES), baseRules);
+        expect(sh(dir, "git add -A && git commit -q -m base && git tag base0").status).toBe(0);
+        if (sliceRules !== undefined) writeFileSync(path.join(dir, RULES), sliceRules);
+        writeFileSync(path.join(dir, "big.txt"), "x".repeat(2000));
+        expect(sh(dir, "git add -A && git commit -q -m slice").status).toBe(0);
+        const prompt = await promptOf({ base: "base0", branch: "slice/12-m1-s1-schema", issue: 12 }, { labels: ["area:infra"] });
+        const planFile = path.join(dir, "..", `${path.basename(dir)}-plan.json`);
+        writeFileSync(planFile, JSON.stringify({ files: [] }));
+        scopeDirs.push(planFile);
+        const command = /this exact command and no other: (.*?)\. It prints one JSON line/.exec(prompt.replaceAll("\n", " "))![1];
+        const result = sh(dir, command.replaceAll(planPath, planFile));
+        return { status: result.status, out: JSON.parse(result.stdout.split("\n")[0]), stderr: result.stderr };
+      };
+      const strict = JSON.stringify({ ...defaults, maxFileBytes: 1000 });
+
+      for (const shell of ["bash", "zsh"]) {
+        const has = spawnSync(shell, ["-c", "true"]).status === 0;
+        it.skipIf(!has)(`SR-1 the rules file of the base decides, not the one of the clone (${shell})`, async () => {
+          shellName = shell;
+          try {
+            const result = await linked(strict);
+            expect(result.status).toBe(1);
+            expect(result.out.failures).toEqual([{ rule: "file-size", file: "big.txt", detail: "2000 bytes, the limit is 1000" }]);
+            expect(result.stderr).toContain("bootstrap: the base has no scope gate");
+          } finally {
+            shellName = "bash";
+          }
+        });
+      }
+
+      it("SR-2 a slice that relaxes the rules file is still judged by the rules of the base", async () => {
+        const result = await linked(strict, JSON.stringify(defaults));
+        expect(result.status).toBe(1);
+        expect(result.out.failures.map((f: { rule: string }) => f.rule)).toEqual(["file-size"]);
+      });
+
+      it("SR-3 a rules file of the base that cannot be read is exit 2, never the rules of the clone", async () => {
+        const result = await linked("{}");
+        expect(result.status).toBe(2);
+        expect(result.out.error).toContain("rules file");
+      });
+
+      it("SR-4 a tracked link to the rules of the clone is no project file: the rules of the clone hold", async () => {
+        const result = await linked(null);
+        expect(result.status).toBe(0);
+        expect(result.out.pass).toBe(true);
+      });
     });
 
     it("O2-3-N1 a base ref that does not resolve is BLOCKED with exit 2 and a note that names the ref, never the bootstrap", async () => {
@@ -2634,7 +2696,9 @@ describe("ork-build scope gate 9", () => {
     const noBase = await promptOf({});
     expect(noBase).toContain(`this exact command and no other: ${scopeCmd("origin/main", "origin/main", " --plan /tmp/orkus/shop/M1-S1-schema/build/scope-plan.json")}. It prints one JSON line`);
     for (const prompt of [withBase, fixed, noBase]) {
-      expect(prompt).not.toContain("--rules");
+      // The one --rules is the rules file of the base commit, for a project that tracks only that file
+      expect(prompt.split("--rules")).toHaveLength(2);
+      expect(prompt).toContain('> "$d/rules.json"; set -- --rules "$d/rules.json";;');
       expect(prompt).not.toContain("--labels");
       // gate 9 comes after the gate 3 text and before the report rule
       expect(prompt.indexOf("Gate 9 is the scope gate")).toBeGreaterThan(prompt.indexOf("Gate 3 is the database suite"));
