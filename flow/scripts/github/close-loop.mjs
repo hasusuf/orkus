@@ -41,7 +41,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { projectRoot } from "./project-root.mjs";
+import { ghRunner, verifyPass as verifyScrumPass } from "./ork-scrum.mjs";
+import { projectRepo, REPO } from "./flow-gh.mjs";
 
 export const USAGE = [
   "Usage: node scripts/github/close-loop.mjs --issue <number> --done <file.json> [--dry-run]",
@@ -49,18 +50,7 @@ export const USAGE = [
   '  --done <file>      JSON: { "boxes": ["box text"], "prs": [{ "number": 12, "boxes": ["box text"] }], "comment": "comment.md" }',
   "  --dry-run          read GitHub, print each change and write nothing",
 ].join("\n");
-/** The repository of the project: ORKUS_REPO when set, else the field repo of its .github/project.json. No file of the flow holds it. */
-export function projectRepo(env = process.env, root = projectRoot()) {
-  if (env.ORKUS_REPO) return env.ORKUS_REPO;
-  try {
-    const repo = JSON.parse(readFileSync(path.join(root, ".github/project.json"), "utf8")).repo;
-    if (typeof repo === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return repo;
-  } catch {
-    // no project.json, or one that does not parse: the placeholder below makes gh fail with a clear repository name
-  }
-  return "OWNER/REPO";
-}
-export const REPO = projectRepo();
+export { projectRepo, REPO };
 export const COMMENT_PREFIX = "Orchestrator:";
 
 /**
@@ -322,7 +312,9 @@ function openNotes(issueTarget, prTargets) {
  * Does the work. `done` is the parsed done file and `comment` is the text of the closing comment.
  * It throws a Refusal before any write when a named box is missing. A call that fails throws an Error that says what was done.
  */
-export function closeLoop({ issue, done, comment, dryRun, gh, log = console.log }) {
+export function closeLoop({ issue, done, comment, dryRun, gh, log = console.log, verifyPass }) {
+  // The recorded Ork Scrum pass is required: a caller that gives no check does not close anything
+  if (typeof verifyPass !== "function") throw new Error("closeLoop needs verifyPass: an issue is never closed without a recorded Ork Scrum pass");
   // 1. Read. Nothing is written yet.
   const issueTarget = {
     label: `issue #${issue}`,
@@ -346,6 +338,14 @@ export function closeLoop({ issue, done, comment, dryRun, gh, log = console.log 
     target.plan = planBoxes(target.body, target.names);
   }
   const problems = targets.flatMap((target) => problemsOf(target.label, target.plan));
+  // 2b. The recorded Ork Scrum pass: a comment in the record format that the checks, run again read only, still give (scripts/github/ork-scrum.mjs).
+  // An issue that is closed already is not closed again, so it needs no pass here.
+  const alreadyClosed = String(issueTarget.data.state).toUpperCase() === "CLOSED";
+  let pass = null;
+  if (!alreadyClosed) {
+    pass = verifyPass(issue);
+    if (!pass.ok) problems.push(...pass.problems);
+  }
   if (problems.length > 0) throw new Refusal(problems);
 
   const sameComment = (issueTarget.data.comments ?? []).some((existing) => normalizeLines(existing.body) === normalizeLines(comment));
@@ -367,6 +367,7 @@ export function closeLoop({ issue, done, comment, dryRun, gh, log = console.log 
     for (const note of openNotes(issueTarget, prTargets)) log(note);
     if (sameComment) log(`The comment is on issue #${issue} already: it would not be posted again`);
     else log(`Would post a comment on issue #${issue} (${commentLines.length} lines, ${comment.length} characters). It starts: ${truncate(commentLines[0], 100)}`);
+    if (pass) log(`Ork Scrum pass of #${issue} is recorded and holds: ref ${pass.record.ref}${pass.record.pr === null ? "" : `, closing PR #${pass.record.pr}`}`);
     log(closed ? `Issue #${issue} is closed already: it would not be closed again` : `Would close issue #${issue} as completed`);
     return { ticked: 0, bodies: 0, commented: false, closed: false };
   }
@@ -430,7 +431,7 @@ export function readInputs(donePath, readFile = (file) => readFileSync(file, "ut
 }
 
 export function defaultDeps() {
-  return { gh: makeGh(), readFile: (file) => readFileSync(file, "utf8"), log: (line) => console.log(line), error: (line) => console.error(line) };
+  return { gh: makeGh(), verifyPass: (number) => verifyScrumPass(number, ghRunner()), readFile: (file) => readFileSync(file, "utf8"), log: (line) => console.log(line), error: (line) => console.error(line) };
 }
 
 /** Parses the command line, does the work, prints and returns the exit code. */
@@ -446,7 +447,7 @@ export function main(argv, deps = defaultDeps()) {
   }
   try {
     const inputs = readInputs(options.done, deps.readFile);
-    closeLoop({ issue: options.issue, ...inputs, dryRun: options.dryRun, gh: deps.gh, log: deps.log });
+    closeLoop({ issue: options.issue, ...inputs, dryRun: options.dryRun, gh: deps.gh, log: deps.log, verifyPass: deps.verifyPass });
     return 0;
   } catch (error) {
     if (error instanceof Refusal) {
