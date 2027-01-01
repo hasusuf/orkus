@@ -42,12 +42,21 @@ export const CHECKERS = ["ork-judge", "ork-researcher", "gate-runner", "ork-qa",
  * The checkers that also get the operations rules. ork-ops reads production and ork-release prepares and
  * records a release. Neither changes production or ships: a Bash command may not run deploy-all.sh, garden deploy, kubectl with a verb
  * other than get, describe, logs, top or rollout status, git push, gh pr merge or gh release create (also edit, delete, upload). ork-release
- * runs no kubectl at all, because it holds no production context. A call built at run time is not seen (the same limit as the git scan).
+ * runs no kubectl at all, because it holds no production context. Neither reaches a server through ssh, scp, sftp or rsync to another host, unless the
+ * exact call is in REMOTE_ALLOWED. A call built at run time is not seen (the same limit as the git scan).
  */
 export const OPS_AGENTS = ["ork-ops", "ork-release"];
 export const KUBECTL_VERBS = ["get", "describe", "logs", "top", "events", "version"];
 /** Read only verbs that need a second word: kubectl rollout status and history, auth can-i, config current-context and get-contexts. `config use-context` stays refused. */
 const KUBECTL_PAIRS = { rollout: ["status", "history"], auth: ["can-i"], config: ["current-context", "get-contexts"] };
+
+/** The commands that reach a server. A shell on a server could change production, and this hook cannot see what runs there. */
+const REMOTE_TOOLS = ["ssh", "scp", "sftp", "rsync"];
+/**
+ * The remote calls that ork-ops and ork-release may still make: a project lists its own read only calls here, each as the whole command, for example
+ * "ssh ops@app.example.com uptime". A call passes only when every word is the same, so one more flag or word is refused. Empty: no call passes.
+ */
+export const REMOTE_ALLOWED = [];
 
 /**
  * The files a checker may still write inside the repo, as patterns relative to the main tree or worktree root.
@@ -382,6 +391,9 @@ function allowedNodeFile(file, ctx) {
   return roots.some((root) => path.dirname(resolved) === path.join(root, "scripts", "github"));
 }
 
+/** True when a rsync call reaches another host: host:path, host::module, rsync://, or a remote shell flag. A copy between local folders does not. */
+const rsyncIsRemote = (args) => args.some((arg) => (arg.startsWith("-") ? /^--rsh\b/.test(arg) || /^-[A-Za-z]*e/.test(arg) : /^[^/]*:/.test(arg)));
+
 /** The refused operations call of one command as text (for example `kubectl delete`), or null. */
 function refusedOpsCall(name, args, type, ctx) {
   if (name === "deploy-all.sh") return "deploy-all.sh";
@@ -398,6 +410,10 @@ function refusedOpsCall(name, args, type, ctx) {
     if (KUBECTL_VERBS.includes(verb)) return null;
     if (Object.hasOwn(KUBECTL_PAIRS, verb) && KUBECTL_PAIRS[verb].includes(next)) return null;
     return `kubectl ${verb}${Object.hasOwn(KUBECTL_PAIRS, verb) && next ? ` ${next}` : ""}`;
+  }
+  if (REMOTE_TOOLS.includes(name) && (name !== "rsync" || rsyncIsRemote(args))) {
+    const call = [name, ...args].join(" ");
+    return (ctx.remoteAllowed ?? REMOTE_ALLOWED).includes(call) ? null : `${name} (a server is reached only by a call in REMOTE_ALLOWED)`;
   }
   // A script that the agent wrote could hold any command and the scan would not see it: ork-ops and ork-release run no shell file,
   // no shell that reads a script from a pipe, no source, no inline node or python code, and no node file outside scripts/github of this repo
@@ -517,7 +533,7 @@ export function runHook(raw, env, write) {
     if (OPS_AGENTS.includes(type)) {
       const op = refusedOps(toolInput.command, type, 0, { cwd, roots: repoRoots(env.CLAUDE_PROJECT_DIR || cwd) });
       if (op !== null) {
-        write(`${HOOK_FILE}: ${type} may not run "${op}" in the command: ${clip(toolInput.command)}. ${type} reads production and records, and never changes production or ships: the orchestrator does that, under the rules of the owner. Allowed: kubectl get, describe, logs, top and rollout status (ork-ops only), curl, and read-only git.\n`);
+        write(`${HOOK_FILE}: ${type} may not run "${op}" in the command: ${clip(toolInput.command)}. ${type} reads production and records, and never changes production or ships: the orchestrator does that, under the rules of the owner. Allowed: kubectl get, describe, logs, top and rollout status (ork-ops only), curl, read-only git, and the remote calls in REMOTE_ALLOWED of this hook.\n`);
         return 2;
       }
     }

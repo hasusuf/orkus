@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ALLOWED_IN_REPO, CHECKERS, OPS_AGENTS, refusedGit, refusedOps, runHook } from "./read-only-checkers.mjs";
+import { ALLOWED_IN_REPO, CHECKERS, OPS_AGENTS, REMOTE_ALLOWED, refusedGit, refusedOps, runHook } from "./read-only-checkers.mjs";
 
 /**
  * The PreToolUse hook that keeps the checker agents of Ork read only (.claude/hooks/read-only-checkers.mjs, GitHub).
@@ -556,6 +556,51 @@ describe("ork-ops and ork-release have the operations rules", () => {
         expect(r.stderr, command).toContain(type);
       }
     }
+  });
+
+  it("OP-9 ssh, scp, sftp and rsync to another host are refused for both, also wrapped, chained, piped or in bash -c", () => {
+    for (const type of ["ork-ops", "ork-release"]) {
+      for (const command of [
+        "ssh app.example.com",
+        "ssh ops@app.example.com uptime",
+        "ssh -i key ops@app.example.com 'kubectl delete pod a'",
+        "/usr/bin/ssh app.example.com",
+        "sudo ssh app.example.com",
+        "timeout 10 ssh app.example.com uptime",
+        "env A=b ssh app.example.com",
+        "echo ok && ssh app.example.com reboot",
+        "echo reboot | ssh app.example.com",
+        "x=$(ssh app.example.com uptime)",
+        'bash -c "ssh app.example.com reboot"',
+        "eval 'ssh app.example.com reboot'",
+        "scp x.yaml app.example.com:/etc/x.yaml",
+        "sftp app.example.com",
+        "rsync -a ./dist/ app.example.com:/srv/app/",
+        "rsync -a ./dist/ ops@app.example.com:/srv/app/",
+        "rsync -a ./dist/ app.example.com::module",
+        "rsync -a ./dist/ rsync://app.example.com/module",
+        "rsync -ave ssh ./dist/ $TARGET",
+        "rsync -a --rsh=ssh ./dist/ $TARGET",
+      ]) {
+        const r = refused(type, command);
+        expect(r.status, `${type}: ${command}`).toBe(2);
+        expect(r.stderr, command).toContain("REMOTE_ALLOWED");
+      }
+      for (const command of ["rsync -a ./a/ ./b/", "rsync -a --exclude=x:y ./a/ /tmp/b/", "echo 'ssh app.example.com'", "ls ~/.ssh", "git fetch origin"]) expect(refused(type, command).status, `${type}: ${command}`).toBe(0);
+    }
+    // The rule is for the operations agents only
+    expect(refused("ork-engineer", "ssh app.example.com").status).toBe(0);
+  });
+
+  it("OP-10 the list of allowed remote calls is empty, and a listed call passes only word for word", () => {
+    expect(REMOTE_ALLOWED).toEqual([]);
+    const ctx = { cwd: process.cwd(), roots: [], remoteAllowed: ["ssh ops@app.example.com uptime"] };
+    const op = (command: string) => refusedOps(command, "ork-ops", 0, ctx);
+    expect(op("ssh ops@app.example.com uptime")).toBeNull();
+    expect(op("timeout 10 ssh ops@app.example.com 'uptime'")).toBeNull();
+    expect(op('bash -c "ssh ops@app.example.com uptime"')).toBeNull();
+    for (const command of ["ssh ops@app.example.com", "ssh ops@app.example.com 'uptime; reboot'", "ssh ops@app.example.com uptime -p", "ssh -t ops@app.example.com uptime", "ssh root@app.example.com uptime", "scp ops@app.example.com uptime"]) expect(op(command), command).toContain("REMOTE_ALLOWED");
+    expect(op("ssh ops@app.example.com uptime && ssh ops@app.example.com reboot")).toContain("REMOTE_ALLOWED");
   });
 
   it("OP-8 the header and the agent files say that the hook is defense in depth, not a sandbox", () => {
