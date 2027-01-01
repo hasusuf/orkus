@@ -35,7 +35,7 @@ describe("the Ork agents and workflows", () => {
   it("FL-1: every agentType of the workflows is an agent file of that name", () => {
     const types = new Set<string>();
     for (const workflow of WORKFLOWS) for (const match of read(`.claude/workflows/${workflow}.js`).matchAll(/agentType: '([^']+)'/g)) types.add(match[1]);
-    expect([...types].sort()).toEqual([...ORK_AGENTS, "doc-scribe", "gate-runner"].sort());
+    expect([...types].sort()).toEqual([...ORK_AGENTS, "doc-scribe", "gate-runner", "ork-security"].sort());
     for (const type of types) expect(read(`.claude/agents/${type}.md`), type).toMatch(new RegExp(`^---\\nname: ${type}\\n`));
   });
 
@@ -102,7 +102,7 @@ describe("the Ork agents and workflows", () => {
   });
 
   it("FL-11: every checker agent has disallowedTools NotebookEdit in its frontmatter, the set equals CHECKERS of the read-only hook, and no other agent has a disallowedTools line", () => {
-    expect([...CHECKERS].sort()).toEqual(["gate-runner", "ork-judge", "ork-qa", "ork-researcher"]);
+    expect([...CHECKERS].sort()).toEqual(["gate-runner", "ork-judge", "ork-ops", "ork-qa", "ork-release", "ork-researcher", "ork-security"]);
     for (const agent of readdirSync(path.join(root, ".claude/agents")).filter((name) => name.endsWith(".md")).map((name) => name.replace(/\.md$/, ""))) {
       const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(read(`.claude/agents/${agent}.md`))?.[1] ?? "";
       if (CHECKERS.includes(agent)) expect(frontmatter, agent).toMatch(/^disallowedTools: NotebookEdit$/m);
@@ -216,6 +216,7 @@ describe("the ADR ranges of the Ork briefs", () => {
       buildCalls.push({ label, prompt });
       if (label.startsWith("plan")) return { packages: [{ id: "P1", title: "a", kind: "logic", critical: false, files: ["a.ts"], read: [], brief: "b" }] };
       if (label.startsWith("build")) return { worktree: "/w/t", branch: "slice/12-x", notes: "n" };
+      if (label === "pre-work check") return { output: ["OK open: #12 is open", "OK milestone: milestone m", "OK breakdown: sub-issue of the epic #1", "Pre-work check passed for #12."].join("\n"), exitCode: 0, report: "r" };
       if (label === "issue labels") return { output: JSON.stringify({ labels: [], number: 12 }), report: "r" };
       if (label === "risk paths") return { output: JSON.stringify({ range: "r", count: 0, hash: listHash([]), files: [] }), report: "r" };
       if (options.agentType === "gate-runner") return { allPass: true, head: "1234567", gates: [{ number: 1, result: "PASS" }] };

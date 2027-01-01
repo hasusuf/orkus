@@ -52,7 +52,8 @@ type Files = Record<string, string | null>;
  * machine never reads as a wrong answer.
  */
 const RUN_LIMIT_MS = 30_000;
-vi.setConfig({ testTimeout: 4 * RUN_LIMIT_MS });
+// The afterAll hook removes one git repo per case (164 cases). Under load it passed the 10 s default hook limit.
+vi.setConfig({ testTimeout: 4 * RUN_LIMIT_MS, hookTimeout: 4 * RUN_LIMIT_MS });
 
 const dirs: string[] = [];
 const env: NodeJS.ProcessEnv = {
@@ -499,7 +500,7 @@ describe("O2-2: a build selects the db tests by impact", () => {
   const flowBase: Files = {
     ...BASE,
     ".claude/workflows/ork-build.js": "export default {};\n",
-    ".claude/agents/fullstack-engineer.md": "agent\n",
+    ".claude/agents/ork-engineer.md": "agent\n",
     ".claude/products/shop.md": "context\n",
     ".claude/data/escapes.md": "ledger\n",
     "docs/process/delivery-flow.md": "flow\n",
@@ -514,7 +515,7 @@ describe("O2-2: a build selects the db tests by impact", () => {
   it.each(MODES)("O2-2-AC3 a flow-only range gives NONE (%s)", (_mode, flags) => {
     const dir = repo(flowBase, {
       ".claude/workflows/ork-build.js": "export default { changed: true };\n",
-      ".claude/agents/fullstack-engineer.md": "agent changed\n",
+      ".claude/agents/ork-engineer.md": "agent changed\n",
       ".claude/products/shop.md": "context changed\n",
       ".claude/data/escapes.md": "ledger changed\n",
       "docs/process/delivery-flow.md": "flow changed\n",

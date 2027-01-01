@@ -1,10 +1,10 @@
 export const meta = {
   name: 'ork-verify',
-  description: 'Verify a build of a product on the test environment (Garden): QA runs the suites, the judge does a security pass, the designer gives the final verdict with headless Playwright, then an escape review names the gate that should have caught each item. With recheck (the short path), only the check scripts of the designer run, next to the default suite result that the orchestrator passes in. With escapeReview, only the escape review runs, on the items given.',
+  description: 'Verify a build of a product (product: shop, site or billing) on Garden: QA runs the suites, ork-security does the security pass, the designer gives the final verdict with headless Playwright, then an escape review names the gate that should have caught each item. With recheck (the short path), only the check scripts of the designer run, next to the default suite result that the orchestrator passes in. With escapeReview, only the escape review runs, on the items given.',
   whenToUse: 'Run only after the orchestrator deployed the build to Garden and opened the port forward on localhost:3000. For the short path of measurable LOW and NIT items, run it with recheck after the orchestrator ran the default suite on the new build. With escapeReview it needs no Garden: run it for the new items of a narrow designer re-check that ran outside this workflow.',
   phases: [
-    { title: 'QA and security', detail: 'QA runs the default suite and the plan cases; the judge reviews security. In parallel.' },
-    { title: 'Designer verdict', detail: 'The designer tests as each persona on Garden and returns APPROVED or NEEDS FIXES. It marks each item measurable or judgment, and for each measurable item it leaves a check script in its evidence folder, with the exact command and the pass rule.' },
+    { title: 'QA and security', detail: 'QA runs the default suite and the plan cases; ork-security (the required security reviewer) reviews security, on its slice of the surface: the routes, the data and the permissions. In parallel. A step that does not report makes the outcome of the run BLOCKED, by name.' },
+    { title: 'Designer verdict', detail: 'The designer tests as each persona on Garden, on its slice of the surface (the screens by persona, not the routes, the data and the permissions of the security pass), and returns APPROVED or NEEDS FIXES. It marks each item measurable or judgment, and for each measurable item it leaves a check script in its evidence folder, with the exact command and the pass rule.' },
     { title: 'Escape review', detail: 'One Sonnet agent (ork-qa, medium effort, read only) takes the designer items and the QA and security findings. For each item it returns the slice, the item, the severity, the gate that should have caught it and the check to add (file, test name, what it asserts), or judgment. It runs only when there is an item. The orchestrator appends the rows to the ledger in .claude/data/escapes.md.' },
     { title: 'Check scripts', detail: 'Only with recheck, the short path: one Haiku agent (gate-runner, low effort) runs the check scripts of the designer one at a time, by their exact commands, and applies each pass rule. The default suite result comes from the orchestrator. QA, the security pass, the designer and the escape review do not run.' },
     { title: 'Orphan check', detail: 'Last step of every run that ran an agent, also after a failure or an escalation: one Haiku agent (gate-runner, low effort) runs scripts/github/orphan-check.mjs of the main tree. It stops orphaned load generators found on this machine and names other orphans in the main tree and its worktrees. The result gets orphans, or null with a warning when the step failed. An arg error runs no agent and no check.' },
@@ -474,7 +474,21 @@ if (escapeReview) {
 
 phase('QA and security')
 
-const [qa, security] = await parallel([
+// Different slices of the surface. Two reviewers with the same list give one opinion twice. The security pass gets the
+// routes, the data and the permissions, and the designer gets the screens by persona. Neither brief repeats the list of the other.
+const securitySlice = ' Your slice of the surface: the routes, the data and the permissions. Work from the routes, the server actions and the queries that the diff adds or changes. For each one: who may call it, what data it reads and writes, and what each role gets back. The screens belong to another reviewer: do not review them.'
+const designerSlice = ' Your slice of the surface: the screens, by persona. For each persona: the pages it can open, every state of each page (loading, empty, error, success), the wording and the layout. The routes, the data and the permissions belong to the security pass: do not review them again, and report an access problem only when a screen shows it to a persona.'
+
+// Null-safe merge. parallel() never rejects: a branch that threw is null, in place. Each branch is read by its own
+// place in a list of the length that was started, and a branch that did not come back is a dead step with a name: the outcome of the
+// run is then BLOCKED, never a pass, also when the designer says APPROVED.
+const partOf = (list, at, count) => (Array.isArray(list) && list.length === count && list[at] !== undefined ? list[at] : null)
+const dead = []
+const outcomeOf = () => {
+  if (dead.length > 0) log('The run is BLOCKED: ' + dead.join('; ') + '.')
+  return { state: dead.length > 0 ? 'BLOCKED' : 'COMPLETE', dead }
+}
+const firstParts = await parallel([
   async () =>
     checkReport(await ask(
       productLine + 'VERIFY mode. Build sha: ' + buildSha + '. Spec: ' + spec + '. Test plan: ' + testPlan + '. The build is deployed on Garden and the port forward is on localhost:3000. First check the running build matches the sha; if not, return verdict BLOCKED. Run the default E2E suite (npm run test:e2e) and the new cases from the plan. Report each failure with the case id, steps, expected, actual and evidence. Separate product bugs (kind "product") from test bugs (kind "test"). Any test.skip for missing data is a failure. Keep each failure short in the answer: the case id, the kind, and the steps, expected and actual in a sentence each, with the evidence as a path. ' + reportRule(reportFile('qa-verify')) + '\n' + rules,
@@ -482,15 +496,28 @@ const [qa, security] = await parallel([
     ), reportFile('qa-verify'), 'QA'),
   async () =>
     checkReport(await ask(
-      productLine + 'Security pass for build ' + buildSha + '. Spec: ' + spec + '. ' + P.security + ' Read only. You may probe Garden with read-only HTTP requests to localhost:3000 as the dev personas. Return the verdict and the ranked findings, each with an id, the severity, where and the problem in one or two sentences, and the evidence in one short line. ' + reportRule(reportFile('security-pass')) + ' In the report file give the full evidence of each finding, and what you checked and found clean.\n' + rules,
-      { label: 'security pass', phase: 'QA and security', agentType: 'ork-judge', model: 'opus', effort: 'high', schema: secSchema }
+      productLine + 'Security pass for build ' + buildSha + '. Spec: ' + spec + '. ' + P.security + ' Read only. You may probe Garden with read-only HTTP requests to localhost:3000 as the dev personas.' + securitySlice + ' Return the verdict and the ranked findings, each with an id, the severity, where and the problem in one or two sentences, and the evidence in one short line. ' + reportRule(reportFile('security-pass')) + ' In the report file give the full evidence of each finding, and what you checked and found clean.\n' + rules,
+      { label: 'security pass', phase: 'QA and security', agentType: 'ork-security', model: 'opus', effort: 'high', schema: secSchema }
     ), reportFile('security-pass'), 'the security pass'),
 ])
+const qa = partOf(firstParts, 0, 2)
+const security = partOf(firstParts, 1, 2)
+if (!qa) {
+  log('BLOCKED: QA did not report, so this build has no suite result.')
+  dead.push('QA did not report')
+}
+if (!security) {
+  log('BLOCKED: the security pass did not report, so this build has no security review.')
+  dead.push('the security pass did not report')
+}
+// The designer reads a missing result as missing, never as a clean one
+const qaText = qa ? 'QA result: ' + JSON.stringify(qa) + '.' : 'QA result: missing. The QA step did not report, so this build has no suite result: do not read that as a pass.'
+const securityText = security ? 'Security result: ' + JSON.stringify(security) + '.' : 'Security result: missing. The security pass did not report, so this build has no security review: do not read that as a pass.'
 
 phase('Designer verdict')
 
 const designer = checkReport(await ask(
-  productLine + 'Final verdict mode. Build sha: ' + buildSha + '.' + (slice ? ' Slice: ' + slice + '.' : '') + ' Spec: ' + spec + '. Test plan: ' + testPlan + '. Garden is on localhost:3000 (port forward). QA result: ' + JSON.stringify(qa) + '. Security result: ' + JSON.stringify(security) + '. Write your own headless Playwright scripts and test as each persona (' + P.personas + '). Check every state and edge case, and that the same entity looks and acts the same everywhere. If QA or security found open product bugs, say whether they block. Return APPROVED or NEEDS FIXES with items and evidence paths. Give each item an id, and mark it measurable (a script can decide it with a fixed rule: a width at a named layout, a text, a focus target, a status code) or judgment (only a person can judge it: wording, a look). For each measurable item, leave a check in your evidence folder: a headless Playwright script or a command, with the path of the script, the exact command (it starts with cd to an absolute folder, so it runs from any directory) and the pass rule. Run it once: it must fail on this build. After the fix round of a measurable LOW or NIT item, the orchestrator runs your check with the default suite (the short path), and you see the result at your next check. Keep each item short in the answer: the steps and the expected result in a sentence each, and the evidence as paths; give the check of a measurable item whole (its script, command and pass rule). ' + reportRule(reportFile('designer-verdict')) + ' Your evidence folder keeps the scripts, logs and screenshots.\n' + rules,
+  productLine + 'Final verdict mode. Build sha: ' + buildSha + '.' + (slice ? ' Slice: ' + slice + '.' : '') + ' Spec: ' + spec + '. Test plan: ' + testPlan + '. Garden is on localhost:3000 (port forward). ' + qaText + ' ' + securityText + ' Write your own headless Playwright scripts and test as each persona (' + P.personas + ').' + designerSlice + ' Check every state and edge case, and that the same entity looks and acts the same everywhere. If QA or security found open product bugs, say whether they block. Return APPROVED or NEEDS FIXES with items and evidence paths. Give each item an id, and mark it measurable (a script can decide it with a fixed rule: a width at a named layout, a text, a focus target, a status code) or judgment (only a person can judge it: wording, a look). For each measurable item, leave a check in your evidence folder: a headless Playwright script or a command, with the path of the script, the exact command (it starts with cd to an absolute folder, so it runs from any directory) and the pass rule. Run it once: it must fail on this build. After the fix round of a measurable LOW or NIT item, the orchestrator runs your check with the default suite (the short path), and you see the result at your next check. Keep each item short in the answer: the steps and the expected result in a sentence each, and the evidence as paths; give the check of a measurable item whole (its script, command and pass rule). ' + reportRule(reportFile('designer-verdict')) + ' Your evidence folder keeps the scripts, logs and screenshots.\n' + rules,
   { label: 'designer verdict', phase: 'Designer verdict', agentType: 'ork-designer', model: 'opus', effort: 'high', schema: designerSchema }
 ), reportFile('designer-verdict'), 'the designer verdict')
 
@@ -498,7 +525,8 @@ const designer = checkReport(await ask(
 // not complete, and a second run would review the same QA and security items again, so it does not run.
 if (!designer) {
   log('The designer verdict failed, so the escape review does not run. Run ork-verify again.')
-  return finish({ product, reports: reportsDir, qa: fit(qa, 'QA'), security: fit(security, 'the security pass'), designer, escapes: null, shortPath: [] })
+  dead.push('the designer verdict did not report')
+  return finish({ outcome: outcomeOf(), product, reports: reportsDir, qa: fit(qa, 'QA'), security: fit(security, 'the security pass'), designer, escapes: null, shortPath: [] })
 }
 
 // The short path list: the checks of the measurable LOW and NIT items, in the shape of recheck.checks. A
@@ -520,4 +548,4 @@ const escapes = await runEscapeReview(
   { designer: designer.report, qa: qa && qa.report, security: security && security.report }
 )
 
-return finish({ product, reports: reportsDir, qa: fit(qa, 'QA'), security: fit(security, 'the security pass'), designer: fit(designer, 'the designer verdict'), escapes, shortPath })
+return finish({ outcome: outcomeOf(), product, reports: reportsDir, qa: fit(qa, 'QA'), security: fit(security, 'the security pass'), designer: fit(designer, 'the designer verdict'), escapes, shortPath })

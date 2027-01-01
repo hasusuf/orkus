@@ -78,6 +78,12 @@ type RunOptions = {
   labels?: string[] | Answer;
   /** The answer of the risk paths node: { output: the raw line of diff-paths, report }; null: the agent failed */
   paths?: Answer;
+  /** The answer of the security review (null: the agent failed). Default: APPROVED with no finding */
+  security?: Answer;
+  /** Called when the security review is asked */
+  onSecurity?: () => void;
+  /** The answer of the pre-work check node: a text for its output and exit code; null: the agent failed. Default: a pass */
+  preWork?: { output: string; exitCode: number } | null;
   /** Gate answers are given as they are, with no gate 9 added */
   noGate9Fill?: boolean;
 };
@@ -97,10 +103,15 @@ function scopeJsonLine(range: string, files: string[] | null, change: Record<str
   return JSON.stringify({ range, pass: true, failures: [], warnings: [], planCount: files ? files.length : null, planHash: files ? listHash(files) : null, ...change });
 }
 
+/** The output of pre-work-check.mjs when the issue has a breakdown */
+const PRE_WORK_PASS = { output: ["OK open: #12 is open", 'OK milestone: milestone "M"', "OK breakdown: sub-issue of the epic #1", "Pre-work check passed for #12."].join("\n"), exitCode: 0 };
+
 /** What the final orphan check gives when nothing was left behind */
 const noOrphans = { stopped: [], left: [], errors: [], report: "/tmp/orkus/orphan-check.md" };
 
-async function run(args: Record<string, unknown>, options: RunOptions = {}) {
+async function run(argsIn: Record<string, unknown>, options: RunOptions = {}) {
+  // Every run needs an issue: a test that does not name one gets issue 12
+  const args: Record<string, unknown> = { issue: 12, ...argsIn };
   const calls: Call[] = [];
   const logs: string[] = [];
   const gateAnswers = [...(options.gates ?? [pass])];
@@ -133,6 +144,10 @@ async function run(args: Record<string, unknown>, options: RunOptions = {}) {
     if (agentOptions.label === "orphan check") {
       return options.orphan === undefined ? noOrphans : options.orphan;
     }
+    if (agentOptions.label === "pre-work check") {
+      if (options.preWork === null) return null;
+      return { ...(options.preWork ?? PRE_WORK_PASS), report: "/tmp/orkus/pre-work-check.md" };
+    }
     if (agentOptions.label === "issue labels") {
       if (options.labels === null || (options.labels && !Array.isArray(options.labels))) return options.labels as Answer;
       return { output: ghLabelLine(Number(args.issue), options.labels ?? []), report: "/tmp/orkus/issue-labels.md" };
@@ -143,6 +158,10 @@ async function run(args: Record<string, unknown>, options: RunOptions = {}) {
     if (agentOptions.agentType === "gate-runner") {
       if (options.gateAgent) return withGate9((await options.gateAgent({ prompt, options: agentOptions })) as Gate);
       return withGate9(gateAnswers.shift() ?? pass);
+    }
+    if (agentOptions.agentType === "ork-security") {
+      if (options.onSecurity) options.onSecurity();
+      return options.security === undefined ? { verdict: "APPROVED", findings: [], report: "/tmp/orkus/security.md" } : options.security;
     }
     if (agentOptions.agentType === "ork-judge") {
       const check = String(agentOptions.label).startsWith("gate fix check");
@@ -159,7 +178,7 @@ async function run(args: Record<string, unknown>, options: RunOptions = {}) {
 const buildsOf = (calls: Call[]) => calls.filter((call) => String(call.options.label).startsWith("build"));
 const firstBuild = (calls: Call[]) => buildsOf(calls)[0];
 /** The gate runs: the final orphan check is a gate runner call too, but it is no gate run */
-const NOT_GATES = ["orphan check", "issue labels", "risk paths"];
+const NOT_GATES = ["orphan check", "issue labels", "risk paths", "pre-work check"];
 const gateRunsOf = (calls: Call[]) => calls.filter((call) => call.options.agentType === "gate-runner" && !NOT_GATES.includes(String(call.options.label)));
 /** The planner and the judge fix engineer by label: with an issue, the label node is the first call */
 const plannerOf = (calls: Call[]) => calls.find((call) => String(call.options.label).startsWith("plan "))!;
@@ -238,7 +257,8 @@ describe("ork-build without the GitHub args", () => {
   it("is the same build as before: no checkout, no Refs line, and the git rules still say never push", async () => {
     const { calls, result } = await run({});
     expect(firstBuild(calls).prompt).not.toContain("git checkout -B");
-    expect(firstBuild(calls).prompt).not.toContain("Refs #");
+    // The issue is required, so the Refs line is there even with no base and branch
+    expect(firstBuild(calls).prompt).toContain('"Refs #12"');
     expect(firstBuild(calls).prompt).toContain("commit only on your slice branch (the branch of your worktree)");
     expect(firstBuild(calls).prompt).toContain("Never commit on main or on a milestone/* branch. Never push");
     expect(firstBuild(calls).prompt).not.toContain("shop-phase-1");
@@ -250,10 +270,10 @@ describe("ork-build without the GitHub args", () => {
   it("still returns escalate when a Sonnet engineer asks for Opus", async () => {
     const { result, calls } = await run({}, { build: { worktree: "/work/tree", branch: "b", escalate: true, escalateReason: "touches money" } });
     expect(result).toMatchObject({ escalate: true, escalateReason: "touches money" });
-    // The plan, the build, and the final orphan check
-    expect(calls).toHaveLength(3);
-    expect(calls[0].options.label).toBe("plan M1-S1 schema");
-    expect(calls[2].options.label).toBe("orphan check");
+    // The pre-work check and the label read, the plan, the build, and the final orphan check
+    expect(calls).toHaveLength(5);
+    expect(calls[2].options.label).toBe("plan M1-S1 schema");
+    expect(calls[4].options.label).toBe("orphan check");
   });
 });
 
@@ -709,7 +729,7 @@ describe("ork-build gates and judge run at the same time", () => {
     expect(seenByTheGates).toBe(true);
     // Both are asked before anything else follows them, except the final orphan check
     const order = calls.map((call) => String(call.options.label));
-    expect(order.slice(-3)).toEqual(["gates round 0", String(judgeOf(calls)?.options.label), "orphan check"]);
+    expect(order.slice(-4)).toEqual(["gates round 0", String(judgeOf(calls)?.options.label), String(calls.find((call) => call.options.agentType === "ork-security")?.options.label), "orphan check"]);
     expect(result.judge).toMatchObject({ verdict: "APPROVED" });
     expect(result.gates).toMatchObject({ allPass: true });
   });
@@ -1353,7 +1373,7 @@ describe("ork-build product", () => {
     expect(logs.join("\n")).not.toContain("Bad args");
     expect(result.error).toBe("plan failed");
     // The plan, and the final orphan check
-    expect(calls.map((call) => call.options.label)).toEqual(["issue labels", `plan ${slice}`, "orphan check"]);
+    expect(calls.map((call) => call.options.label)).toEqual(["pre-work check", "issue labels", `plan ${slice}`, "orphan check"]);
     const planner = plannerOf(calls);
     expect(planner.options).toMatchObject({ agentType: "ork-engineer", label: `plan ${slice}` });
     expect(planner.prompt.startsWith(line("site"))).toBe(true);
@@ -1529,6 +1549,7 @@ describe("ork-build compact reports", () => {
   it("CR-1: every brief names its own report file in the folder of the run, outside the repo, and every schema requires report", async () => {
     const built = await run({ ...githubArgs, risk: "high" }, { gates: [fail, pass], plan: threePackages });
     expect(filesOf(built.calls)).toEqual([
+      `${BUILD_DIR}/pre-work-check.md`,
       `${BUILD_DIR}/issue-labels.md`,
       `${BUILD_DIR}/plan.md`,
       `${BUILD_DIR}/build-1-P1-opus.md`,
@@ -1536,13 +1557,14 @@ describe("ork-build compact reports", () => {
       `${BUILD_DIR}/risk-paths.md`,
       `${BUILD_DIR}/gates-round0.md`,
       `${BUILD_DIR}/judge.md`,
+      `${BUILD_DIR}/security.md`,
       `${BUILD_DIR}/fix-round1.md`,
       `${BUILD_DIR}/gates-round1.md`,
       `${BUILD_DIR}/gate-fix-check.md`,
       `${BUILD_DIR}/orphan-check.md`,
     ]);
     const fixed = await run(fixArgs, { gates: [fail, pass] });
-    expect(filesOf(fixed.calls)).toEqual([`${FIX_DIR}/issue-labels.md`, `${FIX_DIR}/judge-fix.md`, `${FIX_DIR}/risk-paths.md`, `${FIX_DIR}/gates-round0.md`, `${FIX_DIR}/re-check.md`, `${FIX_DIR}/fix-round1.md`, `${FIX_DIR}/gates-round1.md`, `${FIX_DIR}/gate-fix-check.md`, `${FIX_DIR}/orphan-check.md`]);
+    expect(filesOf(fixed.calls)).toEqual([`${FIX_DIR}/pre-work-check.md`, `${FIX_DIR}/issue-labels.md`, `${FIX_DIR}/judge-fix.md`, `${FIX_DIR}/risk-paths.md`, `${FIX_DIR}/gates-round0.md`, `${FIX_DIR}/re-check.md`, `${FIX_DIR}/security-re-check.md`, `${FIX_DIR}/fix-round1.md`, `${FIX_DIR}/gates-round1.md`, `${FIX_DIR}/gate-fix-check.md`, `${FIX_DIR}/orphan-check.md`]);
     for (const call of [...built.calls, ...fixed.calls]) {
       const schema = call.options.schema as { required: string[] };
       expect(schema.required, String(call.options.label)).toContain("report");
@@ -1956,7 +1978,7 @@ describe("ork-build risk in code", () => {
   const root = path.resolve(__dirname, "../..");
   const reportPath = "/tmp/orkus/paths.md";
   const filesAnswer = (...files: string[]) => ({ output: diffPathsLine(files), report: reportPath });
-  const labelsOf = (calls: Call[]) => calls.map((call) => String(call.options.label));
+  const labelsOf = (calls: Call[]) => calls.map((call) => String(call.options.label)).filter((name) => name !== "pre-work check");
   const riskOf = (result: Record<string, unknown>) => result.risk as { given: string; issueLabels: string[] | null; issueHigh: boolean; paths: Record<string, string[]> | null; effective: string; reasons: string[] };
   const pathsNodeOf = (calls: Call[]) => calls.find((call) => call.options.label === "risk paths")!;
   const labelNodeOf = (calls: Call[]) => calls.find((call) => call.options.label === "issue labels")!;
@@ -2013,7 +2035,8 @@ describe("ork-build risk in code", () => {
 
   it("O2-1-AC1-4: the label node is the first call with an issue: a Haiku gate runner with the gh command and its own report file; a run without an issue has none", async () => {
     const { calls } = await run(githubArgs);
-    const node = calls[0];
+    const node = calls[1];
+    expect(calls[0].options.label).toBe("pre-work check");
     expect(node.options).toMatchObject({ agentType: "gate-runner", model: "haiku", effort: "low", phase: "Risk labels", label: "issue labels" });
     expect(node.prompt).toContain("gh issue view 12 --json number,labels");
     expect(node.prompt).not.toContain("--jq");
@@ -2023,9 +2046,10 @@ describe("ork-build risk in code", () => {
     expect(node.prompt).not.toContain("Product: ");
     expect(node.options.schema).toMatchObject({ required: ["output", "report"] });
     expect(labelNodeOf(calls)).toBe(node);
-    const none = await run({});
-    expect(labelsOf(none.calls)).not.toContain("issue labels");
-    expect(riskOf(none.result)).toMatchObject({ issueLabels: null, issueHigh: false });
+    // A run with no issue is refused before any agent runs
+    const none = await run({ issue: undefined });
+    expect(none.calls).toEqual([]);
+    expect(none.result.error).toContain("args issue is required");
   });
 
   it("O2-1-AC2-1: a diff that touches lib/billing at risk normal runs the judge at high effort, and the result names money and the path", async () => {
@@ -2235,7 +2259,7 @@ describe("ork-build risk in code", () => {
 
 describe("raw node answers", () => {
   const reportPath = "/tmp/orkus/raw.md";
-  const labelsOf = (calls: Call[]) => calls.map((call) => String(call.options.label));
+  const labelsOf = (calls: Call[]) => calls.map((call) => String(call.options.label)).filter((name) => name !== "pre-work check");
   const riskOf = (result: Record<string, unknown>) => result.risk as { issueLabels: string[] | null; issueHigh: boolean; paths: Record<string, string[]> | null; effective: string; reasons: string[] };
   const raw = (output: string) => ({ output, report: reportPath });
   const refusal = "the label read of issue #12 failed, so the run cannot check its risk";
@@ -2800,3 +2824,167 @@ describe("ork-build scope gate 9", () => {
 function calls_fixRounds(calls: Call[]) {
   return calls.filter((call) => String(call.options.label).startsWith("fix round")).length;
 }
+
+describe("ork-build pre-work check", () => {
+  const REFUSED_TEXT = ["OK open: #12 is open", "REFUSED milestone: #12 has no milestone: put it in the roadmap milestone it belongs to", "OK breakdown: sub-issue of the epic #1", "Pre-work check REFUSED for #12: do not start the work."];
+  const refusedBefore = (calls: Call[]) => expect(calls.map((call) => call.options.label)).toEqual(["pre-work check", "orphan check"]);
+
+  it("PWC-1: the issue arg is required: no issue, an empty issue or a bad one is refused before any agent runs", async () => {
+    for (const issue of [undefined, null, ""]) {
+      const { result, calls } = await run({ ...githubArgs, issue });
+      expect(calls, String(issue)).toEqual([]);
+      expect(result.error).toBe("args issue is required: the pre-work check (scripts/github/pre-work-check.mjs) runs for it before the planner, and a run with no issue has no breakdown to check");
+    }
+    const bad = await run({ ...githubArgs, issue: "abc" });
+    expect(bad.calls).toEqual([]);
+    expect(bad.result.error).toBe("args issue must be a positive whole number");
+  });
+
+  it("PWC-2: the pre-work check is the first call, a Haiku gate runner with the script of the main tree, before the labels and the planner", async () => {
+    const { calls, result } = await run(githubArgs);
+    expect(calls[0].options).toMatchObject({ agentType: "gate-runner", model: "haiku", effort: "low", phase: "Pre-work check", label: "pre-work check" });
+    expect(calls[0].prompt).toContain(`unset NODE_OPTIONS; node ${MAIN}/scripts/github/pre-work-check.mjs 12`);
+    expect(calls[0].prompt).toContain("write your full report to /tmp/orkus/shop/slice-12-m1-s1-schema/build/pre-work-check.md");
+    expect(calls[0].options.schema).toMatchObject({ required: ["output", "exitCode", "report"] });
+    expect(calls[1].options.label).toBe("issue labels");
+    expect(calls.findIndex((c) => String(c.options.label).startsWith("plan "))).toBeGreaterThan(0);
+    expect(result.error).toBeUndefined();
+  });
+
+  it("PWC-3: a refusal of the script refuses the run with its message, before the labels and the planner", async () => {
+    const { result, calls } = await run(githubArgs, { preWork: { output: REFUSED_TEXT.join("\n"), exitCode: 1 } });
+    expect(String(result.error)).toBe("the pre-work check of issue #12 refused the run, so no work starts: " + REFUSED_TEXT.join(" | "));
+    refusedBefore(calls);
+    const fixed = await run(fixArgs, { preWork: { output: REFUSED_TEXT.join("\n"), exitCode: 1 } });
+    expect(String(fixed.result.error)).toContain("refused the run, so no work starts");
+    refusedBefore(fixed.calls);
+  });
+
+  it("PWC-4: an exit code that is not 0, an agent that failed, or an answer that cannot be read is a refusal, never a pass", async () => {
+    const okLines = PRE_WORK_PASS.output;
+    const cases: [string, RunOptions["preWork"]][] = [
+      ["exit 2 with OK lines", { output: okLines, exitCode: 2 }],
+      ["exit 0 with a REFUSED line", { output: okLines + "\nREFUSED breakdown: x", exitCode: 0 }],
+      ["exit 0 with an ERROR line", { output: okLines + "\nERROR something", exitCode: 0 }],
+      ["exit 0 with a rule missing", { output: "OK open: #12 is open\nOK milestone: m", exitCode: 0 }],
+      ["empty output", { output: "", exitCode: 0 }],
+      ["the agent failed", null],
+    ];
+    for (const [name, preWork] of cases) {
+      const { result, calls } = await run(githubArgs, { preWork });
+      expect(String(result.error), name).toContain("the pre-work check of issue #12 refused the run");
+      refusedBefore(calls);
+    }
+    const unreadable = await run(githubArgs, { preWork: { output: 5, exitCode: "0" } as never });
+    expect(String(unreadable.result.error)).toContain("the answer of the check could not be read");
+  });
+
+  it("PWC-5: a passed check lets the run go on to the planner", async () => {
+    const { calls } = await run(githubArgs, { preWork: PRE_WORK_PASS });
+    expect(calls.some((c) => String(c.options.label).startsWith("build"))).toBe(true);
+  });
+
+  it("PWC-6 every brief that has the product line names the issue and says that the check ran: the planner, the packages, the fix engineer, the judge and the checks", async () => {
+    const line = "Issue: #12. The workflow ran the pre-work check for it in code before this brief: do not run it again, and do not stop for it.\n";
+    for (const args of [githubArgs, fixArgs]) {
+      const { calls } = await run(args, { gates: [fail, pass] });
+      const briefs = calls.filter((c) => String(c.prompt).startsWith("Product: "));
+      expect(briefs.length).toBeGreaterThan(3);
+      for (const call of briefs) expect(call.prompt, String(call.options.label)).toContain(line);
+      expect(plannerOf((await run(githubArgs)).calls).prompt).toContain(line);
+    }
+    // The product line comes first and the issue line is the next line
+    const planner = plannerOf((await run(githubArgs)).calls).prompt;
+    expect(planner.indexOf("Product: shop.")).toBe(0);
+    expect(planner.indexOf(line)).toBeGreaterThan(0);
+  });
+});
+
+describe("ork-build security review", () => {
+  const securityOf = (calls: Call[]) => calls.find((call) => call.options.agentType === "ork-security")!;
+  const judgeResult = (result: Record<string, unknown>) => result.judge as { verdict: string; findings: { severity: string; from?: string; problem?: string }[] };
+  const medium = { id: "S1", severity: "MEDIUM", where: "app/api/x/route.ts:10", problem: "No role check on the route", evidence: "e", fix: "Check the role" };
+
+  it("SEC-1 a build run and a fix run each ask ork-security once, Opus, phase Security, with the diff, the scope, the pin of the judge and the issue", async () => {
+    for (const [args, label, file] of [[githubArgs, "security M1-S1 schema", "security"], [fixArgs, "security re-check M1-S1 schema", "security-re-check"]] as const) {
+      const { calls } = await run(args);
+      expect(calls.filter((c) => c.options.agentType === "ork-security")).toHaveLength(1);
+      const call = securityOf(calls);
+      expect(call.options).toMatchObject({ label, phase: "Security", agentType: "ork-security", model: "opus", effort: "medium" });
+      expect(call.options.schema).toMatchObject({ properties: { verdict: { enum: ["APPROVED", "NEEDS FIXES"] } } });
+      expect(call.prompt.startsWith("Product: shop.")).toBe(true);
+      expect(call.prompt).toContain("Issue: #12.");
+      expect(call.prompt).toContain("a required review next to the judge and before QA");
+      expect(call.prompt).toContain("access checks on every route, page and server action");
+      expect(call.prompt).toContain("FIRST run git rev-parse HEAD and call that sha REVIEWED");
+      expect(call.prompt).toContain(`${file}.md`);
+      expect(call.prompt).toContain("Keep tool output short");
+      expect(call.prompt).not.toContain("npm run");
+    }
+    const diff = securityOf((await run(githubArgs)).calls).prompt;
+    expect(diff).toContain("git diff origin/milestone/shop-m1...HEAD");
+    expect(securityOf((await run(fixArgs)).calls).prompt).toContain("git diff 9c5f2d2..HEAD");
+    expect(securityOf((await run({ ...githubArgs, risk: "high" })).calls).options.effort).toBe("high");
+  });
+
+  it("SEC-2 it is asked at the same time as the judge and the gates, and the result names it", async () => {
+    let securityAsked: () => void = () => {};
+    const asked = new Promise<boolean>((resolve) => {
+      securityAsked = () => resolve(true);
+    });
+    let seen: boolean | null = null;
+    const { result } = await run(githubArgs, {
+      onSecurity: securityAsked,
+      gateAgent: async () => {
+        seen = await Promise.race([asked, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 300))]);
+        return pass;
+      },
+    });
+    expect(seen).toBe(true);
+    expect(result.security).toMatchObject({ verdict: "APPROVED" });
+    expect(judgeResult(result).verdict).toBe("APPROVED");
+  });
+
+  it("SEC-3 a verdict that is not APPROVED, or a finding of MEDIUM or above, turns the judge verdict to NEEDS FIXES, with the finding marked from security", async () => {
+    const needs = await run(githubArgs, { security: { verdict: "NEEDS FIXES", findings: [medium] } });
+    expect(judgeResult(needs.result).verdict).toBe("NEEDS FIXES");
+    expect(judgeResult(needs.result).findings.find((f) => f.problem === medium.problem)?.from).toBe("security");
+    const approvedWithMedium = await run(githubArgs, { security: { verdict: "APPROVED", findings: [medium] } });
+    expect(judgeResult(approvedWithMedium.result).verdict).toBe("NEEDS FIXES");
+    const low = await run(githubArgs, { security: { verdict: "APPROVED", findings: [{ ...medium, severity: "LOW" }] } });
+    expect(judgeResult(low.result).verdict).toBe("APPROVED");
+    expect(judgeResult(low.result).findings).toHaveLength(1);
+    // A judge that already said NEEDS FIXES stays so, and findings of both are kept in rank order
+    const both = await run(githubArgs, { judge: { verdict: "NEEDS FIXES", findings: [{ id: "J1", severity: "LOW", problem: "judge low" }] }, security: { verdict: "NEEDS FIXES", findings: [medium] } });
+    expect(judgeResult(both.result).findings.map((f) => f.severity)).toEqual(["MEDIUM", "LOW"]);
+    const fixed = await run(fixArgs, { security: { verdict: "NEEDS FIXES", findings: [medium] } });
+    expect(judgeResult(fixed.result).verdict).toBe("NEEDS FIXES");
+  });
+
+  it("SEC-4 a security review that did not report blocks as a missing judge does: a dead step, outcome BLOCKED, and the verdict is NEEDS FIXES", async () => {
+    for (const security of [null, {} as Answer]) {
+      const { result } = await run(githubArgs, { security });
+      expect((result.outcome as { state: string; dead: string[] }).state).toBe("BLOCKED");
+      expect((result.outcome as { dead: string[] }).dead).toContain("the security review did not report");
+      expect(judgeResult(result).verdict).toBe("NEEDS FIXES");
+      expect(judgeResult(result).findings.some((f) => f.from === "security" && f.severity === "MEDIUM")).toBe(true);
+      expect(result.security).toBeNull();
+    }
+  });
+
+  it("SEC-5 a security review that throws is the same dead step, and the gates and the judge keep their results", async () => {
+    const { result } = await run(githubArgs, { security: null, gates: [pass] });
+    expect(result.gates).toMatchObject({ allPass: true });
+    expect(judgeResult(result)).toBeTruthy();
+  });
+
+  it("SEC-6 the agent file exists, is Opus and a checker, and ork-verify uses it for its security pass", () => {
+    const text = readFileSync(path.resolve(__dirname, "../../.claude/agents/ork-security.md"), "utf8");
+    expect(text).toMatch(/^name: ork-security$/m);
+    expect(text).toMatch(/^model: opus$/m);
+    expect(text).toMatch(/^disallowedTools: NotebookEdit$/m);
+    expect(text).toContain("**When called:** at the same moment as `ork-judge`");
+    const verify = readFileSync(path.resolve(__dirname, "../../.claude/workflows/ork-verify.js"), "utf8");
+    expect(verify).toContain("label: 'security pass', phase: 'QA and security', agentType: 'ork-security'");
+  });
+});
