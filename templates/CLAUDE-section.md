@@ -17,15 +17,17 @@
 
 ## Agents and their order
 
-The flow is Ork: the agents `ork-designer`, `ork-qa`, `ork-engineer`, `ork-judge`, `ork-researcher`, `gate-runner` and `doc-scribe` (`.claude/agents/`), run by the workflows `ork-design`, `ork-build` and `ork-verify` (`.claude/workflows/README.md`).
+The flow is Ork: the agents `ork-designer`, `ork-qa`, `ork-engineer`, `ork-judge`, `ork-researcher`, `ork-security`, `gate-runner` and `doc-scribe` (`.claude/agents/`), run by the workflows `ork-design`, `ork-build` and `ork-verify` (`.claude/workflows/README.md`).
 
-1. The owner gives the task. The orchestrator clarifies the scope and creates the issue.
+1. The owner gives the task. The orchestrator clarifies the scope. `ork-breakdown` or the orchestrator creates the epic or the issue with its sub-issues, in its milestone. No build starts before `node scripts/github/pre-work-check.mjs <issue>` passes.
 2. `ork-designer` writes the spec. `ork-qa` writes the test plan by persona.
-3. `ork-engineer` builds the code and the tests of the plan. The 9 gates and `ork-judge` check the build.
+3. `ork-engineer` builds the code and the tests of the plan. The 9 gates, `ork-judge` and `ork-security` check the build at the same time.
 4. The orchestrator deploys to the test environment. Agents never deploy.
-5. `ork-qa` runs the suites there and `ork-judge` does a security pass. Findings go back to the engineer.
+5. `ork-qa` runs the suites there and `ork-security` does the security pass. Findings go back to the engineer.
 6. `ork-designer` tests as each persona and gives its verdict: APPROVED or NEEDS FIXES. NEEDS FIXES loops back to step 3.
 7. The second reviewer, when the project has one, reviews the same build and gives the second sign-off through its file channel (`<folder of the channel>`).
+8. Ork Scrum is the done check: `node scripts/github/ork-scrum.mjs <issue> --ready` before the second review, and the final run with `--record` after it. Run `node scripts/github/merge-check.mjs <pr>` before every merge. The rules are one table: `docs/process/evidence-rules.md`.
+9. `ork-release`, `ork-ops` and `ork-retro` run only when the orchestrator calls them, after a release or for an incident. None of them deploys.
 
 The orchestrator plans and judges. It delegates a change that spans several files to the engineer, and never skips QA after a meaningful change.
 

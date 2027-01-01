@@ -67,6 +67,7 @@ project_list() {
     echo scripts/github/launchd
     echo scripts/check-secrets.mjs
     echo docs/process/delivery-flow.md
+    echo docs/process/evidence-rules.md
     echo docs/ork/ork2-split-design.md
   } | sort)
 }
