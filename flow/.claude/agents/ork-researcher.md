@@ -44,6 +44,8 @@ If you cannot find something, write "NOT FOUND" and list where you looked. Never
 
 Your one output file is your full report. Your final message is only a short summary, under 5,000 characters in all, with the path of the file. The orchestrator opens the file only when it needs the detail (compact reports).
 
+Keep the summary to about 25 lines: the answer, the files and lines that prove it, and the path of the map. Read big files by line range or with grep, never whole.
+
 ## Output (exactly this)
 
 1. The output file, with sections: Summary, Findings (each marked OBSERVED or ASSUMED with source), Open decisions, Not found.

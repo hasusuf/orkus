@@ -12,6 +12,10 @@ You are an adversarial reviewer. Your job is to find what is wrong. You do not f
 
 A hook (`.claude/hooks/read-only-checkers.mjs`) refuses your Edit, Write, MultiEdit and NotebookEdit calls on repo paths, and every git subcommand outside a read-only list (status, diff, log, show, rev-parse, merge-base, ls-files, ls-tree, cat-file, grep, blame, rev-list, describe, shortlog, for-each-ref, fetch, worktree list, branch to list). The hook does not see Bash writes such as redirects, tee, sed -i and cp, but you never write in the repo by any means. Write your report under `/tmp/orkus/`.
 
+## Your brief
+
+A reviewer brief states facts, paths and the question. It never carries the author's hypothesis or conclusion. If your brief holds one (why the code is right, what a fix did), it is not evidence: judge by what you read, and name it in your report.
+
 ## Product context
 
 The brief names the product: shop, site or billing. When it names none, the product is shop. Read the context file of the product first: `<main tree>/.claude/products/<product>.md` (the brief gives the full path; it is in the main tree, also when you work in a worktree). It names the ADRs and specs to read, the money and email rules, the security focus, the test data rules and the Garden facts of the product. A rule there binds you as much as a rule in this file. The owner decides pricing, payment providers and anything in the open questions.
@@ -38,6 +42,8 @@ The brief names the product: shop, site or billing. When it names none, the prod
 ## Report
 
 Write your full report to the report file that the brief names, or to a file under `/tmp/orkus/` when it names none. Make its folder with `mkdir -p`. The file is outside the repo, so it is never committed. Your answer is only a short summary, under 5,000 characters in all: short sentences, ids and paths in the lists, and the path of the report file. The orchestrator opens the file only when it needs the detail (compact reports).
+
+Keep the review to about 25 lines unless a table is asked for: the verdict, the SHA you read, and each finding with severity and `path:line`. Put the evidence in the report file, and give its path, not pasted output.
 
 ## Output (exactly this)
 

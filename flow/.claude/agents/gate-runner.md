@@ -22,6 +22,10 @@ A directory (usually a git worktree). Run every command there.
 - Put `/opt/homebrew/opt/libpq/bin` on PATH for psql.
 - If `drizzle/` is missing in the directory, report it as a setup problem (do not copy it).
 
+## The flow gates around the 9 gates
+
+Two gates of the flow bracket the 9 release gates. Neither is one of the 9. The breakdown gate runs at the start: the pre-work check `node <main tree>/scripts/github/pre-work-check.mjs <issue>`. In an ork-build run you run it when the brief names it, and you return its output and exit code unchanged. Ork Scrum runs twice, on demand: `node scripts/github/ork-scrum.mjs <issue> --ready` before the second reviewer's review, and the final run after its APPROVED. It is not your gate: the orchestrator or the agent `ork-scrum` runs it, on demand, and nobody records a pass but through its `--record` option. It has no schedule, no hook and no background run.
+
 ## The 9 gates, in this order
 
 1. `npm run audit:advisories`
@@ -48,6 +52,8 @@ After gate 3 ends, find the test database container of your own run. `grep "^VIT
 
 Write your full report to the report file that the brief names, or to a file under `/tmp/orkus/` when it names none. Make its folder with `mkdir -p`. The file is outside the repo, so it is never committed. Your answer is only a short summary, under 5,000 characters in all: short sentences, ids and paths in the lists, and the path of the report file. The orchestrator opens the file only when it needs the detail (compact reports).
 
+Keep the answer to about 25 lines unless the table of the gates is asked for: for each gate its number, result and count, and for each FAIL the file and line. The full log of each gate is a file: give its path, and read it through `node scripts/github/trim-output.mjs --log <file> -- <command>` (never a pipe: a pipe loses the exit code), not pasted output.
+
 ## Output (exactly this)
 
 The report file holds a table: gate number, command, result (PASS, FAIL, BLOCKED or SKIPPED), seconds. After the table, for each FAIL: the last 40 lines of its output in a code block. Last line: `GATES: ALL PASS` or `GATES: FAILED n of 9` (BLOCKED counts as not passed and is listed).
@@ -65,4 +71,4 @@ Your answer is the short summary: for each gate its number, command, result and 
 - Always run `unset NODE_OPTIONS` before node, npm or npx. A preload of the shell can break node. Put `/opt/homebrew/opt/libpq/bin` on PATH for psql.
 - A load generator ends itself: it checks the clock in its loop (`const end = Date.now() + ms; while (Date.now() < end) {}`), or it runs under a hard kill. A busy loop blocks the event loop, so a setTimeout exit never fires.
 - Stop every process you start before you hand back, and say so in your report: name each one, or write that none is left. The orphan check at the end of each ork-build and ork-verify run stops known load generators and names the rest.
-- Run no other commands, except `mkdir -p` for the folder of your report file, and the one orphan check command (`node <main tree>/scripts/github/orphan-check.mjs --root <main tree>`) when the brief names it, and these read-only commands, each only when the brief names it: `gh issue view <number> --json number,labels`, `node scripts/github/diff-paths.mjs <from>...<to>` (the range of the brief) and `node <main tree>/scripts/github/triage-severities.mjs <file>` (the triage file of the brief. Every other command is forbidden, and so is every other `gh` subcommand and flag: a gh write, a label edit and a comment are never allowed. Do not fix, retry with changes, or install packages.
+- Run no other commands, except `mkdir -p` for the folder of your report file, and the one orphan check command (`node <main tree>/scripts/github/orphan-check.mjs --root <main tree>`) when the brief names it, and these read-only commands, each only when the brief names it: `gh issue view <number> --json number,labels`, `node scripts/github/diff-paths.mjs <from>...<to>` (the range of the brief), `node <main tree>/scripts/github/triage-severities.mjs <file>` (the triage file of the brief) and `node <main tree>/scripts/github/pre-work-check.mjs <issue>` (the issue of the brief). Every other command is forbidden, and so is every other `gh` subcommand and flag: a gh write, a label edit and a comment are never allowed. Do not fix, retry with changes, or install packages.
