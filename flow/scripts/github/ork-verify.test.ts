@@ -387,7 +387,7 @@ describe("ork-verify product", () => {
     expect(result).toBeTruthy();
   });
 
-  it("PV-2: the courses briefs keep the course security pass and the course personas of the designer", async () => {
+  it("PV-2: the shop briefs carry the security pass and the personas of the shop row", async () => {
     const { calls } = await run({ product: "shop" });
     expect(callOf(calls, "security pass")!.prompt).toContain(
       "Review the code of the shop feature (read the repo diff against the last release tag, and the routes, server actions and queries it adds). Check: access control per role and per customer (can customer A read the data, the files or the orders of customer B), signed URL lifetime, XSS in user text, upload limits, rate limits, idempotency of money paths, the audit trail, secrets in client bundles. Read only.",
