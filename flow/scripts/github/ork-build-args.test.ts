@@ -287,6 +287,8 @@ describe("ork-build worktree setup", () => {
       "Never use ln -s for node_modules or drizzle",
       // The flow scripts: a project that links them has none in a fresh worktree, so the setup links each missing one
       `mkdir -p scripts/github; for f in ${MAIN}/scripts/github/* ${MAIN}/scripts/check-secrets.mjs; do t="\${f#${MAIN}/}"; [ -e "$f" ] || continue; [ -e "$t" ] || [ -L "$t" ] || ln -s "$f" "$t"; done`,
+      // The generated files of the project (for a Next.js project the route types, which the type check needs), after the links
+      `ln -s "$f" "$t"; done; NODE_OPTIONS= npm run --if-present setup:worktree. The last command makes the generated files`,
       `Never write anything into the main tree ${MAIN}`,
     ];
     const build = firstBuild(calls);
@@ -298,6 +300,41 @@ describe("ork-build worktree setup", () => {
       expect(call?.prompt).not.toContain("link node_modules");
     }
     expect(gateFix?.prompt).toContain("Work only in that directory: cd into it first.");
+  });
+});
+
+describe("ork-build project setup of a fresh worktree (npm script setup:worktree)", () => {
+  /** Runs the exact setup command of the brief in a fresh folder, with a small main tree in place of MAIN */
+  const setupIn = async (scripts: Record<string, string>) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ork-setup-"));
+    try {
+      const main = path.join(dir, "main");
+      const tree = path.join(dir, "tree");
+      for (const d of ["node_modules", "server-deps/node_modules", "drizzle", "scripts/github"]) mkdirSync(path.join(main, d), { recursive: true });
+      for (const d of ["node_modules", "server-deps/node_modules"]) writeFileSync(path.join(main, d, ".package-lock.json"), "{}");
+      writeFileSync(path.join(main, "scripts/github/tool.mjs"), "");
+      mkdirSync(tree);
+      writeFileSync(path.join(tree, "package.json"), JSON.stringify({ name: "x", version: "1.0.0", scripts }));
+      const prompt = firstBuild((await run(githubArgs)).calls).prompt;
+      // cp -c is macOS only: the copy itself is not what this test is about
+      const command = /In the worktree root, run exactly: (.*?)\. The last command makes/.exec(prompt)![1].replaceAll(MAIN, main).replaceAll("cp -cR", "cp -R");
+      const result = spawnSync("sh", ["-c", command], { cwd: tree, encoding: "utf8" });
+      return { status: result.status, made: existsSync(path.join(tree, "generated.d.ts")), linked: existsSync(path.join(tree, "scripts/github/tool.mjs")) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("WS-1 runs the script of the project, after the copies and the links", async () => {
+    expect(await setupIn({ "setup:worktree": "test -e node_modules/.package-lock.json && test -e scripts/github/tool.mjs && touch generated.d.ts" })).toEqual({ status: 0, made: true, linked: true });
+  });
+
+  it("WS-2 a project with no such script passes the setup", async () => {
+    expect(await setupIn({ test: "true" })).toEqual({ status: 0, made: false, linked: true });
+  });
+
+  it("WS-3 a script that fails makes the setup fail", async () => {
+    expect((await setupIn({ "setup:worktree": "exit 3" })).status).not.toBe(0);
   });
 });
 

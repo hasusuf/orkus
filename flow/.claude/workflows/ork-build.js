@@ -324,10 +324,14 @@ const leanForList = 'Token discipline: read only your reading list and the files
 // worktree has none. The setup links each missing entry of scripts/github, and scripts/check-secrets.mjs, to the path of
 // the main tree. An entry that the worktree has (a project that tracks the scripts, or its own copy of one) stays.
 const flowLinks = 'mkdir -p scripts/github; for f in ' + MAIN + '/scripts/github/* ' + MAIN + '/scripts/check-secrets.mjs; do t="${f#' + MAIN + '/}"; [ -e "$f" ] || continue; [ -e "$t" ] || [ -L "$t" ] || ln -s "$f" "$t"; done'
+// Some gates read generated files that git ignores. In a Next.js project the type check needs the route types, and a fresh worktree has none. So the
+// last setup step runs the npm script setup:worktree of the project, when it has one. A Next.js project sets it to "next typegen" (PORTING.md, item 6).
+const projectSetup = 'NODE_OPTIONS= npm run --if-present setup:worktree'
 const setupCommands = ['node_modules', 'server-deps/node_modules'].map((d) => '[ -L ' + d + ' ] && rm ' + d + '; [ -e ' + d + '/.package-lock.json ] || { rm -rf ' + d + ' && cp -cR ' + MAIN + '/' + d + ' ' + d + '; }').join('; ') +
   '; [ -e drizzle ] || { cp -R ' + MAIN + '/drizzle drizzle && chmod -R u+w drizzle; }' +
-  '; ' + flowLinks
-const workEnv = 'Environment: a fresh worktree has no node_modules, server-deps/node_modules or drizzle/ (all git-ignored), and in a project that links the flow scripts it has none of them. In the worktree root, run exactly: ' + setupCommands + '. Never use ln -s for node_modules or drizzle. Never write anything into the main tree ' + MAIN + '. Never commit node_modules, drizzle/ or a link to a flow script.'
+  '; ' + flowLinks +
+  '; ' + projectSetup
+const workEnv = 'Environment: a fresh worktree has no node_modules, server-deps/node_modules or drizzle/ (all git-ignored), and in a project that links the flow scripts it has none of them. In the worktree root, run exactly: ' + setupCommands + '. The last command makes the generated files that the gates need (the npm script setup:worktree, when the project has one): when it fails, report its error. Never use ln -s for node_modules or drizzle. Never write anything into the main tree ' + MAIN + '. Never commit node_modules, drizzle/ or a link to a flow script.'
 
 // The pre-push hook runs the secret scan on the slice commits. The engineer runs it first, so the orchestrator's push
 // does not stop on a safe pattern hit (M1-S1: an alphabet and a made-up test email).
