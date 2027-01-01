@@ -142,10 +142,12 @@ function files(done: Record<string, unknown> = {}, comment: string | null = COMM
 }
 
 /** Runs main with the fake GitHub. */
-function run(github: ReturnType<typeof fakeGithub>, argv: string[]) {
+const PASS_OK = () => ({ ok: true as const, record: { issue: 179, ref: "abc1234", pr: null, checksum: "0".repeat(64) } });
+
+function run(github: ReturnType<typeof fakeGithub>, argv: string[], verifyPass: (n: number) => unknown = PASS_OK) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = main(argv, { gh: github.gh, readFile: (file: string) => readFileSync(file, "utf8"), log: (line: string) => out.push(line), error: (line: string) => err.push(line) });
+  const code = main(argv, { gh: github.gh, verifyPass: verifyPass as never, readFile: (file: string) => readFileSync(file, "utf8"), log: (line: string) => out.push(line), error: (line: string) => err.push(line) });
   return { code, out, err };
 }
 
@@ -698,7 +700,7 @@ describe("close-loop: a run that is repeated and a call that fails", () => {
   });
 
   it("CL-48: an answer of gh that is not JSON is exit 1", () => {
-    const code = main(["--issue", "179", "--done", files({ prs: [] })], { gh: () => "<html>", readFile: (file: string) => readFileSync(file, "utf8"), log: () => {}, error: () => {} });
+    const code = main(["--issue", "179", "--done", files({ prs: [] })], { gh: () => "<html>", verifyPass: PASS_OK as never, readFile: (file: string) => readFileSync(file, "utf8"), log: () => {}, error: () => {} });
     expect(code).toBe(1);
   });
 
@@ -706,8 +708,8 @@ describe("close-loop: a run that is repeated and a call that fails", () => {
     const github = fakeGithub();
     const lines: string[] = [];
     const done = { boxes: [BOX_1], prs: [{ number: 181, boxes: [PR_BOX_A] }], comment: "c.md" };
-    expect(closeLoop({ issue: 179, done, comment: COMMENT, dryRun: false, gh: github.gh, log: (line: string) => lines.push(line) })).toEqual({ ticked: 2, bodies: 2, commented: true, closed: true });
-    expect(closeLoop({ issue: 179, done, comment: COMMENT, dryRun: false, gh: github.gh, log: (line: string) => lines.push(line) })).toEqual({ ticked: 0, bodies: 0, commented: false, closed: false });
+    expect(closeLoop({ issue: 179, done, comment: COMMENT, dryRun: false, gh: github.gh, verifyPass: PASS_OK, log: (line: string) => lines.push(line) })).toEqual({ ticked: 2, bodies: 2, commented: true, closed: true });
+    expect(closeLoop({ issue: 179, done, comment: COMMENT, dryRun: false, gh: github.gh, verifyPass: PASS_OK, log: (line: string) => lines.push(line) })).toEqual({ ticked: 0, bodies: 0, commented: false, closed: false });
   });
 });
 
@@ -773,6 +775,58 @@ describe("close-loop: gh and the command line", () => {
     const noGh = start("--issue", "179", "--done", files(), "--dry-run");
     expect(noGh.status).toBe(1);
     expect(noGh.stderr).toContain("Error: cannot run gh:");
+  });
+});
+
+describe("close-loop and the Ork Scrum pass", () => {
+  const argv = () => ["--issue", "179", "--done", files()];
+  const noPass = () => ({ ok: false as const, problems: ["#179 has no recorded pass: run node scripts/github/ork-scrum.mjs 179 --record --ref <commit or release> (docs/process/delivery-flow.md, section 6)"] });
+
+  it("CL-70: an issue with no recorded pass is refused with exit 3, nothing is written and the problem tells what to run", () => {
+    const github = fakeGithub();
+    const r = run(github, argv(), noPass);
+    expect(r.code).toBe(3);
+    expect(r.err.join("\n")).toContain("has no recorded pass");
+    expect(r.err.join("\n")).toContain("Nothing was written.");
+    expect(github.writes()).toEqual([]);
+  });
+
+  it("CL-71: a pass that does not hold now (a wrong checksum or a changed structure) is refused the same way, together with the other problems", () => {
+    const r = run(fakeGithub(), ["--issue", "179", "--done", files({ boxes: ["a box that is not there"] })], () => ({ ok: false, problems: ["the recorded pass of #179 (ref abc1234) has a checksum that the checks do not give now"] }));
+    expect(r.code).toBe(3);
+    expect(r.err.join("\n")).toContain("a box that is not there");
+    expect(r.err.join("\n")).toContain("checksum that the checks do not give now");
+  });
+
+  it("CL-72: with a valid pass the issue closes, the check is asked for the issue number, and a dry run says that the pass holds", () => {
+    const asked: number[] = [];
+    const github = fakeGithub();
+    expect(run(github, argv(), (n) => (asked.push(n), PASS_OK())).code).toBe(0);
+    expect(asked).toEqual([179]);
+    const dry = run(fakeGithub(), [...argv(), "--dry-run"], PASS_OK);
+    expect(dry.code).toBe(0);
+    expect(dry.out.join("\n")).toContain("Ork Scrum pass of #179 is recorded and holds: ref abc1234");
+  });
+
+  it("CL-73: closeLoop called with no verifyPass throws, so no caller closes an issue by leaving the check out", () => {
+    const done = { boxes: [BOX_1], prs: [], comment: "c.md" };
+    expect(() => closeLoop({ issue: 179, done, comment: COMMENT, dryRun: false, gh: fakeGithub().gh } as never)).toThrow("closeLoop needs verifyPass");
+  });
+
+  it("CL-74: an issue that is closed already is not asked for a pass again", () => {
+    const github = fakeGithub({ issues: { 179: openIssue(ISSUE_BODY, { state: "CLOSED" }) } });
+    let asked = 0;
+    run(github, argv(), () => (asked += 1, noPass()));
+    expect(asked).toBe(0);
+  });
+
+  it("CL-75: a read error of the check is exit 1 and nothing is written", () => {
+    const github = fakeGithub();
+    const r = run(github, argv(), () => {
+      throw new Error("gh could not read the comments of #179: boom");
+    });
+    expect(r.code).toBe(1);
+    expect(github.writes()).toEqual([]);
   });
 });
 

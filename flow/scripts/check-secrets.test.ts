@@ -166,7 +166,7 @@ describe("the exact check", () => {
 
   it("reads keys by name: config keys give only a URL password, NEXT_PUBLIC_ keys nothing", () => {
     expect(keyKind("NEXT_PUBLIC_SENTRY_DSN")).toBe("public");
-    for (const name of ["DATABASE_URL", "POSTGRES_USER", "S3_BUCKET", "S3_ENDPOINT", "SENTRY_ORG", "RESUME_UPLOAD_PATH", "NODE_ENV"]) expect(keyKind(name), name).toBe("config");
+    for (const name of ["DATABASE_URL", "POSTGRES_USER", "S3_BUCKET", "S3_ENDPOINT", "SENTRY_ORG", "RESUME_UPLOAD_PATH", "NODE_ENV", "OPENAI_MODEL"]) expect(keyKind(name), name).toBe("config");
     for (const name of ["AUTH_SECRET", "GOOGLE_CLIENT_ID", "S3_KEY_ID", "MCP_COOKIE_KEYS", ".dockerconfigjson", "SLACK_WEBHOOK_URL", "XAI_API_KEY"]) expect(keyKind(name), name).toBe("secret");
 
     const store = new Map<string, Set<string>>();

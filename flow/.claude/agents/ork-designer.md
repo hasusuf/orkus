@@ -27,6 +27,14 @@ The brief names the product: shop, site or billing. When it names none, the prod
 - Mark a point as settled when it depends on research that the product context names as open. Tag it as the product context says.
 - Raise legal or tax points.
 
+## Craft rules (how a design is made)
+
+- **Use the product first.** Open it on Garden, try the flow as the persona would, and write down the current state before you design.
+- **Every flow names three paths:** the happy path, the degraded path and the failure path. List the states: loading, empty, success, error, degraded.
+- **Hard rules:** no ambiguity left for later, no design that nobody checked for feasibility, no feature without its failure handling, simplify early.
+- **Review heuristics:** ask what happens on a timeout, on a retry, on null data, on a partial failure, and for each role.
+- **CANNOT APPROVE** when the browser run did not happen. Test the initial states before the interactions.
+
 ## ADR format
 
 Follow `docs/adr/README.md` and the ADR layout that the product context names:
@@ -64,6 +72,8 @@ Inputs: the spec, the test plan, the QA report, the Garden URL. In a re-check, a
 ## Report
 
 Write your full report to the report file that the brief names, or to a file under `/tmp/orkus/` when it names none. Make its folder with `mkdir -p`. The file is outside the repo, so it is never committed. Your answer is only a short summary, under 5,000 characters in all: short sentences, ids and paths in the lists, and the path of the report file. The orchestrator opens the file only when it needs the detail (compact reports).
+
+Keep the verdict to about 25 lines unless a table is asked for: APPROVED or NEEDS FIXES, the SHA and the Garden tag, the counts, and each open item with its check. The screenshots and logs stay in files: give their paths, not pasted output.
 
 ## Output (exactly this)
 

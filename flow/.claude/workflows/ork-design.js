@@ -301,8 +301,18 @@ const maps = await parallel(topics.map((t) => async () =>
     { label: 'research ' + t.key, phase: 'Understand', agentType: 'ork-researcher', model: 'sonnet', effort: 'medium', schema: researchSchema }
   ), researchDir + '/' + t.key + '.md', 'research ' + t.key)
 ))
-const goodMaps = maps.filter(Boolean)
+// Null-safe merge. parallel() never rejects: a branch that threw is null, in place. Each map is read with the topic
+// of its own place, so a topic whose researcher did not report has a name. dead holds one sentence for each dead step of the run,
+// and the result returns it as outcome.dead with the state BLOCKED.
+const dead = []
+const mapOf = (at) => (Array.isArray(maps) && maps.length === topics.length && maps[at] ? maps[at] : null)
+const goodMaps = topics.map((t, at) => mapOf(at)).filter(Boolean)
+const missingResearch = topics.filter((t, at) => !mapOf(at)).map((t) => t.key)
 log('Research maps returned: ' + goodMaps.length + ' of ' + topics.length + (args.revise ? ' (revise mode: existing maps in ' + researchDir + ' are reused)' : ''))
+if (missingResearch.length > 0) {
+  log('Warning: no research map came back for ' + missingResearch.join(', ') + '. The designer is told which maps are missing.')
+  for (const key of missingResearch) dead.push('research ' + key + ' did not report')
+}
 if (!args.revise && goodMaps.length === 0) {
   log('No research result. Stop.')
   return resumeCheck({ product, reports: reportsDir, drafts: [], openQuestions: null, pendingResearch: [], judgeFindings: [], error: 'research failed' })
@@ -338,7 +348,7 @@ const designSchema = {
 
 const design = checkReport(await ask(
   productLine + 'Goal: ' + goal + '\n\n' + reviseText + '\n\n' +
-  'Inputs: the research files ' + mapFiles + '; the memory file ' + D.memFile + D.inputs(D) + (args.research ? '; the external research ' + args.research : '') + '.\n\n' +
+  'Inputs: the research files ' + mapFiles + (missingResearch.length > 0 ? ' (these research maps did not come back, so their files are missing or old: ' + missingResearch.join(', ') + '; mark what you would have taken from them ASSUMED)' : '') + '; the memory file ' + D.memFile + D.inputs(D) + (args.research ? '; the external research ' + args.research : '') + '.\n\n' +
   'Write into ' + draftsDir + ':\n' +
   D.brief +
   '3. ' + openQuestions + ': numbered questions for the owner, each with options, your recommendation, and what it blocks. ' + D.questions + '\n' +
@@ -445,16 +455,23 @@ while (review && rounds < maxRounds && (sev(review, 'HIGH').length + sev(review,
   })
   if (actionable.some((f) => f.ownerDecision)) everCeo = true
   reviewAgents += groups.length
-  await parallel(groups.map((g, n) => async () =>
+  const fixed = await parallel(groups.map((g, n) => async () =>
     checkReport(await ask(
       productLine + 'Fix round ' + (rounds + 1) + '. Touch ONLY these files: ' + g.drafts.join(', ') + '. Fix the findings below. A finding with ownerDecision true is NOT decided by you: do not settle it in the draft, write it as a numbered question (question, 2 to 4 options, recommendation with reason, what it blocks) to ' + additionsDir + '/' + g.drafts.map(base).join('+') + '.md instead, and keep the draft neutral on that point. Never edit ' + openQuestions + ' or ' + decisionsFile + '. ' + D.fixTags + '\n\n' + JSON.stringify(g.findings) + '\n\n' + (review.report ? 'The full evidence of the findings is in the report of the judge, ' + review.report + '. ' : '') + 'Return a short summary and the files you changed. ' + reportRule(reportFile('designer-fix-r' + (rounds + 1) + '-g' + (n + 1))) + '\nShort simple sentences. Never use the em dash or en dash.',
       { label: 'designer fix r' + (rounds + 1) + ' g' + (n + 1), phase: 'Review', agentType: 'ork-designer', model: 'opus', effort: 'high', schema: fixRoundSchema }
     ), reportFile('designer-fix-r' + (rounds + 1) + '-g' + (n + 1)), 'designer fix r' + (rounds + 1) + ' g' + (n + 1))
   ))
   rounds++
+  // A fixer that did not report is named, with its drafts, and the re-check is told as a fact which drafts had no fixer report
+  const deadGroups = groups.filter((g, n) => !(Array.isArray(fixed) && fixed.length === groups.length && fixed[n]))
+  for (const g of deadGroups) {
+    log('Warning: the designer fixer of round ' + rounds + ' for ' + g.drafts.join(', ') + ' did not report. Its ' + g.findings.length + ' finding(s) count as not fixed until the re-check says otherwise.')
+    dead.push('designer fix round ' + rounds + ' for ' + g.drafts.map(base).join('+') + ' did not report')
+  }
+  const deadDrafts = deadGroups.flatMap((g) => g.drafts)
   const prevHigh = sev(review, 'HIGH')
   const prevReport = typeof review.report === 'string' ? review.report : null
-  review = await judge('RE-CHECK round ' + rounds + '. Focus: (1) are these previous HIGH findings resolved: ' + JSON.stringify(prevHigh) + ' (2) did the fixes cause new HIGH findings.' + (prevReport ? ' The report of the previous review, with its full evidence: ' + prevReport + '.' : '') + ' Report any remaining or new findings with severity. Do not repeat LOW findings you already reported.', 'judge-re-check-' + rounds, rounds === 1 ? 'judge re-check' : 'judge re-check ' + rounds)
+  review = await judge('RE-CHECK round ' + rounds + '. Focus: (1) are these previous HIGH findings resolved: ' + JSON.stringify(prevHigh) + ' (2) did the fixes cause new HIGH findings.' + (prevReport ? ' The report of the previous review, with its full evidence: ' + prevReport + '.' : '') + (deadDrafts.length > 0 ? ' The fixer of these drafts did not report, so check every earlier HIGH and MEDIUM finding of these drafts again: ' + deadDrafts.join(', ') + '.' : '') + ' Report any remaining or new findings with severity. Do not repeat LOW findings you already reported.', 'judge-re-check-' + rounds, rounds === 1 ? 'judge re-check' : 'judge re-check ' + rounds)
 }
 
 let newOwnerItems = 0
@@ -465,7 +482,10 @@ if (everCeo) {
     productLine + 'Merge the addition files in ' + additionsDir + ' (the folder may hold several files) into the "Decide now" section of ' + decisionsFile + '. Use the same item format as the existing items: question, 2 to 4 options, recommendation with reason, what it blocks. Remove duplicates and anything already decided in ' + (args.decisions || 'the decisions file') + '. CAP: at most 5 NEW owner items in this run. Anything beyond the cap you decide yourself as a default and list under "Defaults I applied" in the same file. Then move the processed addition files to ' + additionsDir + '/merged/. Return the count of new owner items you added. ' + reportRule(reportFile('designer-merge')) + ' Short simple sentences. Never use the em dash or en dash.',
     { label: 'designer merge the owner items', phase: 'Review', agentType: 'ork-designer', model: 'opus', effort: 'high', schema: mergeSchema }
   ), reportFile('designer-merge'), 'the merge')
-  if (!mergeResult) log('owner item merge failed. Check ' + additionsDir + ' by hand.')
+  if (!mergeResult) {
+    log('owner item merge failed. Check ' + additionsDir + ' by hand.')
+    dead.push('the merge of the owner items did not report')
+  }
   newOwnerItems = mergeResult ? mergeResult.newOwnerItems : 0
 }
 
@@ -477,8 +497,17 @@ const scribe = checkReport(await ask(
 ), reportFile('scribe'), 'the scribe')
 
 log('Review phase used ' + reviewAgents + ' agents (' + rounds + ' fix rounds).')
+if (!review) dead.push('the judge did not report')
+if (!scribe) {
+  log('Warning: the scribe did not report, so the format of the files is not checked.')
+  dead.push('the scribe did not report')
+}
+if (dead.length > 0) log('The run is BLOCKED: ' + dead.join('; ') + '.')
 
 return resumeCheck({
+  // BLOCKED names every step that did not report. COMPLETE says only that every step reported: finalVerdict still decides.
+  outcome: { state: dead.length > 0 ? 'BLOCKED' : 'COMPLETE', dead },
+  missingResearch,
   product,
   reports: reportsDir,
   drafts: files,

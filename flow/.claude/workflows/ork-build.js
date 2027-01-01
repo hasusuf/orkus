@@ -1,16 +1,19 @@
 export const meta = {
   name: 'ork-build',
-  description: 'Build one frozen slice of a product in a git worktree: a planner cuts it into 1 to 4 work packages, fresh engineers build them, then the 9 gates (with up to 3 fix rounds) and an adversarial judge run at the same time. With a base, gate 3 runs only the db tests the changes since the base affect (since the judged commit with fix). With fix, fix the triaged judge findings and re-check; with fix.light, a light round for LOW findings only (one Sonnet engineer, the gates the changed paths can affect, one short re-check) that the code allows or refuses. Never deploys.',
+  description: 'Needs the arg issue, and refuses to start when the pre-work check of that issue fails (a milestone, and an epic parent or sub-issues). Build one frozen slice of a product (product: shop, site or billing) in a git worktree: a planner cuts it into 1 to 4 work packages, fresh engineers build them, then the 9 gates (with up to 3 fix rounds) and an adversarial judge run at the same time. With a base, gate 3 runs only the db tests the changes since the base affect (since the judged commit with fix). With fix, fix the triaged judge findings and re-check; with fix.light, a light round for LOW findings only (one Sonnet engineer, the gates the changed paths can affect, one short re-check) that the code allows or refuses. Never deploys.',
   whenToUse: 'Run after the owner has answered the open questions and a spec and a QA test plan exist for the slice. Run again with fix when the judge said NEEDS FIXES, and with fix.light when every triaged finding is LOW.',
   phases: [
+    { title: 'Pre-work check', detail: 'First step of every run: the arg issue is required, and one Haiku gate runner runs scripts/github/pre-work-check.mjs of the main tree for it. The issue must be open, have a milestone, and be a sub-issue of an epic or have sub-issues of its own. A refusal, an exit code that is not 0, or an answer that cannot be read refuses the run in code before the label read and the planner, with the message of the script. There is no way around it in the args.' },
     { title: 'Risk labels', detail: 'Only with an issue: one Haiku gate runner reads the labels of the issue with gh. An issue with the label risk:high needs a run with risk high: the run is refused before the planner when its risk is lower, or when the labels cannot be read.' },
     { title: 'Plan', detail: 'An Opus planner (read only) cuts the slice into 1 to 4 work packages, preferably 2 or 3. Each package has a reading list (spec sections, test case ids, code files), a kind (logic or simple, for reporting) and a critical flag (money calculations, payment application, refunds or credit notes, access checks, auth or RBAC, the audit chain, data or release scripts).' },
     { title: 'Build', detail: 'A fresh engineer builds each package in turn in one worktree and reads only its reading list and the files it changes. Opus with high effort for a critical package of a high-risk slice, Sonnet with high effort for every other package; a Sonnet package that meets critical logic asks to escalate and runs again on Opus. The first package checks out the slice branch from the base. With fix, one engineer fixes the triaged judge findings in the same worktree instead. Engineers commit and never push.' },
     { title: 'Light fix round', detail: 'Only with fix.light: the code decides if the light path is allowed. It is refused when the run has risk high. Before the engineer, one Haiku gate runner runs scripts/github/triage-severities.mjs and the code checks its line: any severity but LOW, or a list that cannot be read, means the full path. After the engineer, a second node lists the paths since the judged commit with their head, and a critical class, a failed path check, or an effective risk high of the whole slice (the normal base to HEAD path read, which runs in every fix run) means the full path from that point on. On the light path the engineer is Sonnet with medium effort, gates 6 and 7 are skipped only when every changed path is a known non-build path, gate 1 only when no advisory input changed, and one Sonnet judge with medium effort re-checks the findings. The result says what ran: fixPath, engineerPath, recheckPath and lightRefused.' },
     { title: 'Risk paths', detail: 'After the last package (after the judge fix in fix mode): one Haiku gate runner lists the paths of the diff with scripts/github/diff-paths.mjs. The workflow matches them with the critical path classes of the product row. A critical class, or a failed path check, raises the judge and the gate fix check to high effort, in code.' },
+    { title: 'Review lanes', detail: 'Only in a build run whose effective risk is high (given, from the label, from a critical path class or from a failed path check), and not with lanes false: one read only splitter (ork-researcher, Opus, medium effort) gets the changed paths with their critical path classes and cuts them into 2 to 4 lanes by blast radius, not by folder. The code checks the split, puts every path that no lane holds into a lane named rest, and falls back to the single judge when the split is missing or invalid.' },
     { title: 'Gates', detail: 'The gate runner runs the 9 gates in the worktree, at the same time as the judge. With a base, gate 3 runs only the db tests that the changes since the base affect, directly or through any chain of imports (scripts/github/db-tests-by-impact.mjs): the full suite for ALL (a database foundation, or more than half of the db tests), SKIPPED for NONE. With fix, the range starts at the judged commit. With no base, gate 3 is the full suite. Gate 9 is the scope gate: scripts/github/ork-scope.mjs checks the range against hard rules in code (a test that is only skipped, a deleted test, an allowlist line without a reason, a change in .github or .githooks, a lockfile without its package.json, a file over 1 MB). It needs no Docker. In a build run the gate runner writes the plan file (the package file lists) first, the script warns about files outside the plan, and the gate runner hands back the raw JSON line of the script, the workflow parses it and checks range, pass, plan hash and plan count against its own copy: a mismatch, a missing line or a cut line makes gate 9 BLOCKED. In a gate fix round, gate 3 starts at the head of the last round in which it passed.' },
     { title: 'Fix loop', detail: 'Up to 3 rounds while the judge reviews: the engineer fixes the gate failures, the gate runner reruns.' },
-    { title: 'Judge', detail: 'The judge reviews the worktree diff against the spec and the test plan on the commit it finds at its start, while the gates run. Opus: high effort for a high-risk slice, medium for other risks. With fix it re-checks the findings and the diff since the judged commit, with medium effort.' },
+    { title: 'Judge', detail: 'The judge reviews the worktree diff against the spec and the test plan on the commit it finds at its start, while the gates run. Opus: high effort for a high-risk slice, medium for other risks. With review lanes, one Opus judge with high effort runs for each lane instead, each on the files, the spec sections and the question of its own lane, and the code merges their answers: a lane that did not report makes the verdict NEEDS FIXES and the outcome BLOCKED, the findings are deduped by file, line and title, and the result has a lanes summary. With fix it re-checks the findings and the diff since the judged commit, with medium effort, always as one judge.' },
+    { title: 'Security', detail: 'A required security review: one Opus ork-security call, at the same moment as the judge and the gates, in every build and fix run, before QA. It reads the same pinned commit as the judge, read only, for access checks, input handling, secrets, data exposure, money paths and privacy. It is one more branch of the same parallel call: a review that did not report is a dead step (the outcome is BLOCKED) and the verdict is NEEDS FIXES, and a verdict that is not APPROVED, or a finding of MEDIUM or above, turns the judge verdict to NEEDS FIXES, as a judge finding does. It runs on each change and never in the background. The result has security.' },
     { title: 'Gate fix check', detail: 'Only when a gate fix round ran: a short Sonnet check with medium effort reviews the diff of the gate fix commits for new problems. A CRITICAL, HIGH or MEDIUM finding turns APPROVED into NEEDS FIXES. Its findings join the judge findings.' },
     { title: 'Orphan check', detail: 'Last step of every run that ran an agent, also after a failure or an escalation: one Haiku agent (gate-runner, low effort) runs scripts/github/orphan-check.mjs of the main tree. It stops orphaned load generators found on this machine and names other orphans in the main tree and its worktrees. The result gets orphans, or null with a warning when the step failed. An arg error runs no agent and no check.' },
   ],
@@ -27,6 +30,7 @@ const engModel = risk === 'high' ? 'opus' : 'sonnet'
 //   base:   the ref the slice starts from, for example origin/milestone/shop-m1
 //   branch: the slice branch, for example slice/12-m1-s1-schema
 //   issue:  the slice issue number; every commit message ends with "Refs #<issue>"
+//   lanes:  optional boolean. Review lanes run in a build run whose effective risk is high; lanes false switches them off
 // base and branch go together. The engineer commits on the branch and never pushes. The orchestrator pushes.
 const base = args.base ? String(args.base) : null
 const branch = args.branch ? String(args.branch) : null
@@ -127,13 +131,15 @@ else if ((base && !branch) || (!base && branch)) argError = 'args base and branc
 else if (base && !plainRef(base)) argError = 'args base is not a plain branch name'
 else if (branch && !plainRef(branch)) argError = 'args branch is not a plain branch name'
 else if (branch && (branch === 'main' || branch.startsWith('milestone/'))) argError = 'args branch must not be main or a milestone branch'
-else if (issue !== null && !(Number.isInteger(issue) && issue > 0)) argError = 'args issue must be a positive whole number'
+else if (issue === null) argError = 'args issue is required: the pre-work check (scripts/github/pre-work-check.mjs) runs for it before the planner, and a run with no issue has no breakdown to check'
+else if (!(Number.isInteger(issue) && issue > 0)) argError = 'args issue must be a positive whole number'
 else if (fix !== null && (typeof fix !== 'object' || Array.isArray(fix))) argError = 'args fix must be an object with worktree, findingsFile and judgedHead'
 else if (fix && !branch) argError = 'args fix needs base and branch'
 else if (fix && !(plainPath(fix.worktree) && fix.worktree.startsWith(MAIN + '/.claude/worktrees/'))) argError = 'args fix.worktree must be a worktree under ' + MAIN + '/.claude/worktrees/'
 else if (fix && !(plainPath(fix.findingsFile) && fix.findingsFile.endsWith('.json'))) argError = 'args fix.findingsFile must be the absolute path of a .json file'
 else if (fix && !isSha(fix.judgedHead)) argError = 'args fix.judgedHead must be a commit sha'
 else if (fix && fix.light !== undefined && typeof fix.light !== 'boolean') argError = 'args fix.light must be true or false'
+else if (args.lanes !== undefined && typeof args.lanes !== 'boolean') argError = 'args lanes must be true or false'
 else if (args.light !== undefined) argError = 'args light is not an arg: the light round is an option of the fix mode, pass fix.light'
 if (argError) {
   log('Bad args: ' + argError)
@@ -155,7 +161,11 @@ const resumeCheck = (result) => {
   return result
 }
 // The first line of every brief except the gate runner's
-const productLine = 'Product: ' + product + '. Read the product context ' + contextFile + ' first: it names the ADRs and specs to read, the money and email rules, the test data rules and the Garden facts of the product.\n'
+const productLineOnly = 'Product: ' + product + '. Read the product context ' + contextFile + ' first: it names the ADRs and specs to read, the money and email rules, the test data rules and the Garden facts of the product.\n'
+// The issue of the run in every brief that has the product line. The workflow ran the pre-work check for it in code before the first
+// brief, so an engineer or a planner never stops for a missing issue and never runs the check again.
+const issueLine = 'Issue: #' + issue + '. The workflow ran the pre-work check for it in code before this brief: do not run it again, and do not stop for it.\n'
+const productLine = productLineOnly + issueLine
 
 // Compact reports. Every agent writes its full report to one file and
 // returns a short summary with the path of that file. The result of the run holds only the summaries and the paths, and the
@@ -314,10 +324,14 @@ const leanForList = 'Token discipline: read only your reading list and the files
 // worktree has none. The setup links each missing entry of scripts/github, and scripts/check-secrets.mjs, to the path of
 // the main tree. An entry that the worktree has (a project that tracks the scripts, or its own copy of one) stays.
 const flowLinks = 'mkdir -p scripts/github; for f in ' + MAIN + '/scripts/github/* ' + MAIN + '/scripts/check-secrets.mjs; do t="${f#' + MAIN + '/}"; [ -e "$f" ] || continue; [ -e "$t" ] || [ -L "$t" ] || ln -s "$f" "$t"; done'
+// Some gates read generated files that git ignores. In a Next.js project the type check needs the route types, and a fresh worktree has none. So the
+// last setup step runs the npm script setup:worktree of the project, when it has one. A Next.js project sets it to "next typegen" (PORTING.md, item 6).
+const projectSetup = 'NODE_OPTIONS= npm run --if-present setup:worktree'
 const setupCommands = ['node_modules', 'server-deps/node_modules'].map((d) => '[ -L ' + d + ' ] && rm ' + d + '; [ -e ' + d + '/.package-lock.json ] || { rm -rf ' + d + ' && cp -cR ' + MAIN + '/' + d + ' ' + d + '; }').join('; ') +
   '; [ -e drizzle ] || { cp -R ' + MAIN + '/drizzle drizzle && chmod -R u+w drizzle; }' +
-  '; ' + flowLinks
-const workEnv = 'Environment: a fresh worktree has no node_modules, server-deps/node_modules or drizzle/ (all git-ignored), and in a project that links the flow scripts it has none of them. In the worktree root, run exactly: ' + setupCommands + '. Never use ln -s for node_modules or drizzle. Never write anything into the main tree ' + MAIN + '. Never commit node_modules, drizzle/ or a link to a flow script.'
+  '; ' + flowLinks +
+  '; ' + projectSetup
+const workEnv = 'Environment: a fresh worktree has no node_modules, server-deps/node_modules or drizzle/ (all git-ignored), and in a project that links the flow scripts it has none of them. In the worktree root, run exactly: ' + setupCommands + '. The last command makes the generated files that the gates need (the npm script setup:worktree, when the project has one): when it fails, report its error. Never use ln -s for node_modules or drizzle. Never write anything into the main tree ' + MAIN + '. Never commit node_modules, drizzle/ or a link to a flow script.'
 
 // The pre-push hook runs the secret scan on the slice commits. The engineer runs it first, so the orchestrator's push
 // does not stop on a safe pattern hit (M1-S1: an alphabet and a made-up test email).
@@ -521,8 +535,49 @@ const readIssueLabels = async () => {
   if (!answer || typeof answer !== 'object' || typeof answer.output !== 'string') return null
   return parseLabelLine(answer.output)
 }
+// The pre-work check: no build starts on an issue with no breakdown. One gate runner runs the script of the main
+// tree and returns its raw output and exit code. The code decides: the exit code is 0, every rule printed an OK line, and no line
+// says REFUSED or ERROR. Anything else, an unreadable answer included, refuses the run with the text of the script.
+const PRE_WORK_RULES = ['open', 'milestone', 'breakdown']
+const preWorkSchema = {
+  type: 'object',
+  properties: { output: { type: 'string' }, exitCode: { type: 'integer' }, report: { type: 'string' } },
+  required: ['output', 'exitCode', 'report'],
+}
+const preWorkVerdict = (answer) => {
+  if (!answer || typeof answer !== 'object' || typeof answer.output !== 'string' || !Number.isInteger(answer.exitCode)) return { pass: false, text: 'the answer of the check could not be read' }
+  const lines = answer.output.split('\n').map((line) => line.trim()).filter((line) => line !== '')
+  const text = lines.join(' | ').slice(0, 900) || 'the check printed nothing'
+  const allOk = PRE_WORK_RULES.every((rule) => lines.some((line) => line.startsWith('OK ' + rule + ':')))
+  const bad = lines.some((line) => line.startsWith('REFUSED') || line.startsWith('ERROR'))
+  return { pass: answer.exitCode === 0 && allOk && !bad, text }
+}
+const runPreWorkCheck = async () => {
+  const command = 'node ' + MAIN + '/scripts/github/pre-work-check.mjs ' + issue
+  phase('Pre-work check')
+  let answer = null
+  try {
+    answer = checkReport(await ask(
+      'Pre-work check of the issue #' + issue + '. Run exactly this one command, with NODE_OPTIONS unset, and no other command except mkdir -p ' + reportsDir + ' for the folder of your report file (this brief allows these commands): unset NODE_OPTIONS; ' + command + '\n' +
+      'It prints a few lines and ends with an exit code. Return everything it printed to stdout and stderr exactly as one string field output (do not shorten it, do not change a character, add no text), and its exit code as the integer field exitCode. Return the path of your report file as report. The command only reads GitHub: write nothing to GitHub, edit no label, milestone or issue. If you cannot run the command, return an empty output and exitCode 2. Never print a secret. ' +
+      'Report (the one file you write): write your full report to ' + reportFile('pre-work-check') + ': the command, its exit code and its output. Your answer is only a short summary, under ' + REPORT_LIMIT + ' characters, with report set to the path of that file.',
+      { label: 'pre-work check', phase: 'Pre-work check', agentType: 'gate-runner', model: 'haiku', effort: 'low', schema: preWorkSchema }
+    ), reportFile('pre-work-check'), 'the pre-work check')
+  } catch (error) {
+    log('The pre-work check agent threw: ' + String(error && error.message ? error.message : error))
+  }
+  return preWorkVerdict(answer)
+}
 // The result field risk: what the run was given, what the issue says, what the diff touches, and what the run used
 const riskInfo = { given: risk, issueLabels: null, issueHigh: false, paths: null, effective: risk, reasons: risk === 'high' ? ['the run was given risk high'] : [] }
+{
+  const check = await runPreWorkCheck()
+  if (!check.pass) {
+    const refusal = 'the pre-work check of issue #' + issue + ' refused the run, so no work starts: ' + check.text
+    log('Refused: ' + refusal)
+    return finish({ product, reports: reportsDir, worktree: null, branch: null, gates: null, judge: null, rounds: 0, error: refusal, risk: riskInfo })
+  }
+}
 if (issue !== null) {
   const read = await readIssueLabels()
   if (read === null) {
@@ -903,7 +958,10 @@ if (lightOn) {
   }
 }
 // The normal risk read (base...HEAD) runs in every run: riskInfo says what the whole slice touches, also on the light path
-applyTouched(await readRiskPaths({ phase: 'Risk paths' }))
+const touchedAll = await readRiskPaths({ phase: 'Risk paths' })
+applyTouched(touchedAll)
+// The changed paths of the slice, for the review lanes: null when the path check failed
+const changedFiles = touchedAll.files
 if (lightOn && riskInfo.effective === 'high') endLight('the effective risk of the slice is high (' + riskInfo.reasons.join('; ') + ')')
 let effectiveRisk = riskInfo.effective
 let riskReason = riskInfo.reasons.length > 0 ? ' (' + riskInfo.reasons.join('; ') + ')' : ''
@@ -913,7 +971,6 @@ const lightRound = lightOn
 // The gates and the judge run at the same time. The judge reads the commit it finds at its start, and the gate
 // runner records the same commit as head before the first gate. A gate fix round commits after that, so a short check
 // reviews the gate fix commits alone, in the phase Gate fix check below.
-phase('Gates')
 
 // Gate 3 outlives one shell call and dies with the agent's turn if left in the background. A Monitor notice
 // never reaches a workflow agent after its turn ends, so the wait is a foreground poll under the 600 s shell limit.
@@ -981,6 +1038,9 @@ const scopeArgs = scopeFrom + ' HEAD' + (scopeLabels.length > 0 ? ' --labels ' +
 // file and every module it imports), extracted outside the worktree, so a slice cannot relax or edit its own gate in its diff. Only when
 // the base has no ork-scope.mjs (the first version of the gate) does it run the copy of the slice, and it says so on stderr.
 const scopeBaseRef = base || 'origin/main'
+// A project that links the flow scripts may track only its own copy of the rules file. A linked script reads the rules next to its real
+// path, in the clone, so the command passes the rules of the base commit with --rules. It never takes them from the slice. Only a real file
+// counts (git mode 100...): a tracked link holds a path, not rules.
 // A base ref that does not resolve is BLOCKED (exit 2, a line {"error":...}), never the bootstrap: git cat-file
 // also fails for an unknown ref, and the slice copy of the script must not run as if the base had no gate.
 // Judge finding N2: the base copy of the script parses the flags, so a new gate 9 flag must land in the base before this command passes it.
@@ -991,7 +1051,8 @@ const scopeBaseRef = base || 'origin/main'
 const SCOPE_COMPACT_JS = 'const t=require("fs").readFileSync(process.argv[1],"utf8");const l=t.split(String.fromCharCode(10)).find(x=>x.startsWith("{"));if(l){const j=JSON.parse(l);console.log("ork-scope-line: "+JSON.stringify({range:j.range,pass:j.pass,planCount:j.planCount,planHash:j.planHash,failures:(j.failures||[]).length,warnings:(j.warnings||[]).length,error:j.error}))}'
 const scopeCommand = 'd=$(mktemp -d) && if ! git rev-parse --verify --quiet "' + scopeBaseRef + '^{commit}" >/dev/null 2>&1; then echo \'{"error":"gate 9 blocked: the base ref ' + scopeBaseRef + ' does not resolve"}\' > "$d/out"; rc=2; ' +
   'elif git cat-file -e ' + scopeBaseRef + ':scripts/github/ork-scope.mjs 2>/dev/null; then git archive ' + scopeBaseRef + ' scripts/github | tar -x -C "$d" && node "$d/scripts/github/ork-scope.mjs" ' + scopeArgs + ' > "$d/out"' +
-  '; rc=$?; else echo "bootstrap: the base has no scope gate" >&2; node scripts/github/ork-scope.mjs ' + scopeArgs + ' > "$d/out"; rc=$?; fi; ' +
+  '; rc=$?; else echo "bootstrap: the base has no scope gate" >&2; set --; case "$(git ls-tree ' + scopeBaseRef + ' scripts/github/ork-scope-rules.json)" in 100*) git show ' + scopeBaseRef + ':scripts/github/ork-scope-rules.json > "$d/rules.json"; set -- --rules "$d/rules.json";; esac; ' +
+  'node scripts/github/ork-scope.mjs ' + scopeArgs + ' "$@" > "$d/out"; rc=$?; fi; ' +
   'cat "$d/out"; node -e \'' + SCOPE_COMPACT_JS + '\' "$d/out"; rm -rf "${d:?}"; exit $rc'
 // A gate 9 PASS must show the final result line of the script. The line is checked in code (checkScopeGate).
 // The line holds the range of this run (<from>...HEAD), so an old line of another run is not accepted.
@@ -1149,7 +1210,10 @@ const refsCheck = issue ? ' Also check that every commit message' + (fix ? ' aft
 const allowlistCheck = ' Check every new line in .secrets-allowlist: the hit it allows must be safe, and its reason must be true.'
 // The findings of a review in the summary: short, with the full evidence in the report file
 const findingsRule = (file) => ' Do not fix. Return the verdict and the ranked findings, each with a concrete fix: give each finding an id (F1, F2 and so on), the severity, where (path:line), the problem in one or two sentences, the evidence in one short line and the fix in one sentence. ' + reportRule(file) + ' In the report file give the full evidence of each finding, and what you checked and found clean.'
-const judgeLean = '\nToken discipline: review the diff against the section of the spec for this slice and its test plan cases. Open another file only to confirm or rule out a specific finding. Do not read whole ADRs: the spec cites the ADR items. Batch your reads, never read a file twice, and stop when the review is complete. Keep tool output short: pipe test, lint and build output through tail or grep for FAIL, read files by line range, and never print a whole large file or a full test log. Read the product context ' + contextFile + ' once: it names the ADR range and the money rules to check.'
+// The lane judges share the tail of this line
+const judgeLeanTail = ' Open another file only to confirm or rule out a specific finding. Do not read whole ADRs: the spec cites the ADR items. Batch your reads, never read a file twice, and stop when the review is complete. Keep tool output short: pipe test, lint and build output through tail or grep for FAIL, read files by line range, and never print a whole large file or a full test log. Read the product context ' + contextFile + ' once: it names the ADR range and the money rules to check.'
+const judgeLean = '\nToken discipline: review the diff against the section of the spec for this slice and its test plan cases.' + judgeLeanTail
+const laneLean = '\nToken discipline: review the diff of your files against the parts of the spec and the test plan cases of your lane.' + judgeLeanTail
 // The judge runs while the gates run and a gate fix round may commit. It pins the commit it finds at its
 // start and reads only that commit, and it never runs what the gate runner runs.
 const judgePin = ' The gate runner runs the 9 gates in this directory at the same time as your review, and a gate fix round may commit on the branch while you work. You do not get the gate state: judge by reading. Read only. Do not run npm, npx, vitest, playwright, docker or a build, because they would clash with the gate runner. Use git only to read commits: git rev-parse, git show, git diff between two commits, git log and git grep at a sha. Never run git status, git add, git checkout or git stash. FIRST run git rev-parse HEAD and call that sha REVIEWED. Use REVIEWED in place of HEAD in every command, read a file with git show REVIEWED:<path>, search with git grep -n <text> REVIEWED -- <path>, and return REVIEWED as reviewedHead.'
@@ -1215,24 +1279,275 @@ const gateTask = async () => {
     if (lightOn) await refreshLight(rounds)
     gates = await gateRound('gates round ' + rounds, rounds)
   }
+  // The task says that it ran to its end: parallel() gives null for a branch that threw, so only this value means "done"
+  return 'done'
 }
 
 // Build mode: Opus, high effort for a high-risk slice and medium for other risks. Fix mode: Opus with medium effort, because the re-check is narrow.
 const judgeTask = async () =>
   checkReport(await ask(productLine + judgePrompt, { label: (fix ? 're-check ' : 'judge ') + slice, phase: 'Judge', agentType: 'ork-judge', model: lightRound ? 'sonnet' : 'opus', effort: !fix && effectiveRisk === 'high' ? 'high' : 'medium', schema: judgeSchema }), reportFile(fix ? 're-check' : 'judge'), fix ? 'the re-check' : 'the judge')
 
-const parts = await parallel([gateTask, judgeTask])
-if (parts[0] === null) log('Warning: the gates and the fix loop stopped on an error. Check the gate result before you trust it.')
-let judge = parts[1]
+// The security review: a required review at the same moment as the judge, before QA. One more branch of the same parallel call.
+const securityDiff = fix
+  ? 'Review git diff ' + fix.judgedHead + '..HEAD and git log ' + fix.judgedHead + '..HEAD in ' + build.worktree + ' (branch ' + build.branch + ', read only): the changes since the earlier review, and what they touch. The findings and the orchestrator\'s triage are in ' + fix.findingsFile + '.'
+  : 'Review the diff of the branch ' + build.branch + ' in ' + build.worktree + ' against ' + (base ? base + ' (git diff ' + base + '...HEAD and git log ' + base + '..HEAD inside that directory; read only)' : 'its base (use git diff and git log inside that directory; read only)') + '.'
+const securityScope = ' Scope: access checks on every route, page and server action (lib/auth/rbac.ts), input handling (Zod, injection, XSS, uploads), secrets, data exposure to the client and in logs, money paths, privacy, and the security focus of the product context. A CRITICAL, HIGH or MEDIUM finding means NEEDS FIXES.'
+const securityPrompt = 'Security review of the slice "' + slice + '", a required review next to the judge and before QA. ' + securityDiff + ' Spec: ' + spec + '.' + judgePin + securityScope + findingsRule(reportFile(fix ? 'security-re-check' : 'security')) + judgeLeanTail
+const securityTask = async () =>
+  checkReport(await ask(productLine + securityPrompt, { label: (fix ? 'security re-check ' : 'security ') + slice, phase: 'Security', agentType: 'ork-security', model: 'opus', effort: effectiveRisk === 'high' ? 'high' : 'medium', schema: judgeSchema }), reportFile(fix ? 'security-re-check' : 'security'), 'the security review')
 
-// The gate fix check: the judge reviewed the commit before the gate fix rounds, so a short Sonnet check
-// reviews what the rounds committed. Its findings join the judge findings. It turns APPROVED into NEEDS FIXES only with a
-// CRITICAL, HIGH or MEDIUM finding. When it fails, the gate fix commits are not reviewed, so the verdict is NEEDS FIXES.
+// Null-safe merge. parallel() never rejects: a branch that threw is null, in place. Each branch is read by its own
+// place in a list of the length that was started, and a branch that did not come back is a dead step with a name: the outcome of the
+// run is then BLOCKED, never a pass. dead holds one sentence for each dead step, and the result returns it as outcome.dead.
+const dead = []
+const partOf = (list, at, count) => (Array.isArray(list) && list.length === count && list[at] !== undefined ? list[at] : null)
+// The severity rules of the run: a CRITICAL, HIGH or MEDIUM finding blocks (the gate fix check, the light re-check and the lane merge use them)
 const severityRank = (finding) => {
   const at = ['critical', 'high', 'medium', 'low'].indexOf(String(finding && finding.severity).trim().toLowerCase().split(/[^a-z]/)[0])
   return at === -1 ? 4 : at
 }
 const blocks = (finding) => severityRank(finding) <= 2
+
+// Review lanes. One judge on the whole diff has one view. In a build run whose effective risk is high (the risk
+// given, the label of the issue, a critical path class of the diff, or a failed path check), a splitter cuts the changed paths into 2 to
+// 4 lanes by blast radius: who can reach the code, what data it touches, what it can send, charge or delete. Each lane judge gets only
+// the files, the spec sections and the question of its own lane: no name, file or finding of another lane, and no text of an engineer.
+// The merge is code (mergeLanes). The fix mode and the light fix mode keep their single re-check. lanes false switches the lanes off.
+// The split needs the list of changed paths, so a failed path check, fewer than 2 paths, or a missing or invalid split means the single
+// judge, exactly as without lanes, and the log says why.
+const MAX_LANES = 4
+const LANE_NAME_MAX = 40
+const REST_LANE = 'rest'
+const REST_QUESTION = 'No other reviewer holds these files. What is the worst thing that the changes in them can do to a user, to data or to money, and does a test prove that it cannot happen?'
+const splitSchema = {
+  type: 'object',
+  properties: {
+    lanes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          question: { type: 'string' },
+          files: { type: 'array', items: { type: 'string' } },
+          specSections: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['name', 'question', 'files', 'specSections'],
+      },
+    },
+    report: { type: 'string' },
+  },
+  required: ['lanes', 'report'],
+}
+// A lane judge returns the shape of the judge, and each finding has a short title: the merge compares the titles
+const laneJudgeSchema = {
+  ...judgeSchema,
+  properties: {
+    ...judgeSchema.properties,
+    findings: {
+      type: 'array',
+      items: { type: 'object', properties: { ...judgeSchema.properties.findings.items.properties, title: { type: 'string' } }, required: ['severity', 'where', 'problem'] },
+    },
+  },
+}
+const classesOf = (file) => Object.keys(P.critical).filter((name) => P.critical[name].some((glob) => globMatch(glob, file)))
+const textOr = (value) => (typeof value === 'string' ? value.trim() : '')
+// The lanes of a split, checked in code: { lanes, error }. Every changed path is in at least one lane: the paths that no lane holds go
+// into the lane rest. A path that is not in the diff is dropped, and so is a lane that then holds no path.
+const lanesFrom = (answer, files) => {
+  const refuse = (error) => ({ lanes: null, error })
+  if (!answer || typeof answer !== 'object' || !Array.isArray(answer.lanes)) return refuse('no list of lanes came back')
+  const known = new Set(files)
+  const names = new Set()
+  const lanes = []
+  for (const raw of answer.lanes) {
+    if (!raw || typeof raw !== 'object' || textOr(raw.name) === '' || textOr(raw.question) === '' || !Array.isArray(raw.files)) return refuse('a lane has no name, no question or no list of files')
+    const name = textOr(raw.name).replace(/\s+/g, ' ').slice(0, LANE_NAME_MAX).trim()
+    if (names.has(name.toLowerCase())) return refuse('two lanes have the name ' + name)
+    names.add(name.toLowerCase())
+    const own = [...new Set(raw.files.map(textOr).filter((path) => path !== ''))]
+    const unknown = own.filter((path) => !known.has(path))
+    if (unknown.length > 0) log('The lane ' + name + ' names ' + unknown.length + ' path(s) that the diff does not hold: they are dropped.')
+    const kept = own.filter((path) => known.has(path)).sort()
+    if (kept.length === 0) {
+      log('The lane ' + name + ' holds no changed path: it is dropped.')
+      continue
+    }
+    lanes.push({ name, question: textOr(raw.question), files: kept, specSections: (Array.isArray(raw.specSections) ? raw.specSections : []).map(textOr).filter((section) => section !== '') })
+  }
+  const cut = lanes.filter((lane) => lane.name.toLowerCase() !== REST_LANE)
+  if (cut.length < 2 || cut.length > MAX_LANES) return refuse('the split has ' + cut.length + ' lane(s) with changed paths, and it must have 2 to ' + MAX_LANES)
+  const held = new Set(lanes.flatMap((lane) => lane.files))
+  const left = files.filter((path) => !held.has(path)).sort()
+  if (left.length > 0) {
+    log('The split left ' + left.length + ' changed path(s) in no lane: they go into the lane ' + REST_LANE + '.')
+    const rest = lanes.find((lane) => lane.name.toLowerCase() === REST_LANE)
+    if (rest) rest.files = rest.files.concat(left).sort()
+    else lanes.push({ name: REST_LANE, question: REST_QUESTION, files: left, specSections: [] })
+  }
+  return { lanes, error: null }
+}
+const diffOf = (paths) => (base ? 'git diff ' + base + '...REVIEWED -- ' + paths : 'git diff <the base of the branch>...REVIEWED -- ' + paths)
+const splitBrief = (files) =>
+  productLine + 'LANE SPLIT ONLY, for the review of the slice "' + slice + '". Do not review the code and return no finding. Read only: do not edit, write or commit anything in the repo, and run no npm, npx, vitest, playwright, docker or build. The one file you write is your report. Worktree ' + build.worktree + ', branch ' + build.branch + '. ' + (base ? 'The diff is git diff ' + base + '...HEAD inside that directory.' : 'The diff is the branch against its base (git diff inside that directory).') + ' Spec: ' + spec + '. Test plan: ' + testPlan + '.\n' +
+  'The changed paths of the diff, each with the critical path classes that it matches (money, auth, email, schema, flow; an empty list means none):\n' + JSON.stringify(files.map((path) => ({ path, classes: classesOf(path) }))) + '\n' +
+  'Cut these paths into 2 to ' + MAX_LANES + ' review lanes. A separate reviewer gets each lane, and it sees only the files, the spec sections and the question of its lane. Cut by blast radius, not by folder: who can reach the code (a visitor, a signed in customer, staff by role, a cron job, a webhook, a bot), what data it reads or writes, and what it can send, charge or delete. Put the files of one blast radius in one lane, also when they sit in different folders: a route with its lib module, its migration and its tests. Two lanes must be able to find different problems: do not make two lanes with the same reach, the same data and the same effect. Every path is in at least one lane. A path is in two lanes only when both blast radii need it, for example a shared access helper. Give each lane: name (1 to 3 plain words, at most ' + LANE_NAME_MAX + ' characters, no two lanes with the same name); question (the one question that its reviewer must answer, about the worst thing this code can do inside that blast radius; write a question, never a suspicion that a named bug exists and never an answer); files (the paths exactly as given above); specSections (the headings or line ranges of the spec and the ids of the test plan cases that the lane needs, short and complete). To place the files you may read the diff and the headings of the spec and the test plan, by line range, and nothing else.\n' +
+  'Report (the one file you write): write the split with your reasons to ' + reportFile('lane-split') + '. Make its folder with mkdir -p ' + reportsDir + '. It is outside the repo. Return the lanes in the schema in full, because the workflow builds the briefs of the reviewers from them, and set report to the path of that file.\n' +
+  'Token discipline: batch your reads, never read a file twice, keep tool output short and stop when the split is done. Never print secrets. Short simple sentences. Never use the em dash or en dash.'
+const laneFile = (at) => reportFile('judge-lane-' + (at + 1))
+// The brief of a lane judge: facts, paths and the question of its own lane. It holds nothing of another lane and no text of an engineer.
+// The risk line has no reason: the reasons of the run name paths of the whole diff, and the lane gets the classes of its own files.
+const laneBrief = (lane, at) => {
+  const quoted = lane.files.map((path) => "'" + path + "'").join(' ')
+  const byClass = Object.keys(P.critical).map((name) => ({ name, hits: lane.files.filter((path) => classesOf(path).includes(name)) })).filter((row) => row.hits.length > 0)
+  return 'Review one lane of the diff of the branch ' + build.branch + ' in ' + build.worktree + (base ? ' against ' + base : ' against its base') + ' (read only). Slice: "' + slice + '". Spec: ' + spec + '. Test plan: ' + testPlan + '. Risk: ' + effectiveRisk + '.' + judgePin +
+    ' Your lane is "' + lane.name + '". It holds these files of the diff, and only these: ' + lane.files.join(', ') + '. Read their diff with ' + diffOf(quoted) + ' and their commits with git log' + (base ? ' ' + base + '..REVIEWED' : '') + ' -- ' + quoted + '.' +
+    (byClass.length > 0 ? ' Critical path classes of your files: ' + byClass.map((row) => row.name + ' (' + row.hits.join(', ') + ')').join('; ') + '.' : ' None of your files matches a critical path class.') +
+    (lane.specSections.length > 0 ? ' The parts of the spec and the test plan for your lane: ' + lane.specSections.join('; ') + '. Read these parts, and another part only when a finding needs it.' : ' Read the section of the spec for this slice and the test plan cases that name your files.') +
+    ' The question that you must answer: ' + lane.question + ' Put your answer to it, with the evidence, first in your report file. Then check your files for correctness, security, RBAC, ' + P.money + ', consistency with ADRs and app patterns, missing tests for the plan cases of your lane, and scope creep. Other reviewers hold the other files of the diff: do not review them, and open a file outside your lane only to confirm or rule out a specific finding in your files.' +
+    (at === 0 ? refsCheck : '') + (lane.files.includes('.secrets-allowlist') ? allowlistCheck : '') +
+    ' Give each finding a title of at most 8 plain words that names the defect.' + findingsRule(laneFile(at)) + laneLean
+}
+const laneTask = (lane, at) => async () =>
+  checkReport(await ask(productLine + laneBrief(lane, at), { label: 'judge lane ' + (at + 1) + ' ' + slice, phase: 'Judge', agentType: 'ork-judge', model: 'opus', effort: effectiveRisk === 'high' ? 'high' : 'medium', schema: laneJudgeSchema }), laneFile(at), 'the judge of the lane ' + lane.name)
+// The merge of the lanes, in code. A lane that did not report is a finding and a dead step: the verdict is NEEDS FIXES, never APPROVED on
+// a short list. Two findings are one when they name the same file, the same line and the same title (lower case, letters and digits
+// only): the one with the higher severity stays, with the names of the other lanes as alsoIn. The verdict is APPROVED only when every
+// lane reported, every lane said APPROVED and no finding is CRITICAL, HIGH or MEDIUM. The result has the shape of the judge result, plus
+// lanes: for each lane its name, the number of its files, of its findings and of its findings that another lane also found (overlap).
+const findingKey = (finding) => {
+  const where = textOr(finding && finding.where)
+  const match = where.match(/^(.*?):(\d+)/)
+  const title = (textOr(finding && finding.title) || textOr(finding && finding.problem)).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  return (match ? normalPath(match[1]) + ':' + match[2] : normalPath(where) + ':') + '|' + title
+}
+const mergeLanes = (lanes, answers) => {
+  const rows = lanes.map((lane, at) => {
+    const answer = Array.isArray(answers) && answers.length === lanes.length ? answers[at] : null
+    const reported = !!answer && typeof answer === 'object' && Array.isArray(answer.findings) && (answer.verdict === 'APPROVED' || answer.verdict === 'NEEDS FIXES')
+    return { lane, at, answer: reported ? answer : null, keys: new Set() }
+  })
+  const kept = []
+  const byKey = new Map()
+  for (const row of rows) {
+    const name = row.lane.name
+    if (!row.answer) {
+      log('BLOCKED: the judge of the lane ' + name + ' did not report, so ' + row.lane.files.length + ' file(s) of the diff have no review.')
+      dead.push('lane ' + name + ' did not report')
+      kept.push({ finding: { id: 'L' + (row.at + 1) + '-DEAD', severity: 'HIGH', where: 'lane ' + name, problem: 'lane ' + name + ' did not report', evidence: row.lane.files.length + ' file(s) of the diff have no review; the report file of the lane would be ' + laneFile(row.at), fix: 'Resume the run so that this lane runs again, or review its files by hand, before any merge.', lane: name, from: 'workflow' } })
+      continue
+    }
+    row.answer.findings.forEach((raw, n) => {
+      const finding = Object.assign({}, raw, { id: 'L' + (row.at + 1) + '-' + (textOr(raw && raw.id) || 'F' + (n + 1)), lane: name })
+      const key = findingKey(finding)
+      row.keys.add(key)
+      const first = byKey.get(key)
+      if (!first) {
+        const item = { finding, seen: [name] }
+        byKey.set(key, item)
+        kept.push(item)
+        return
+      }
+      // The same finding again: the higher severity stays, and every lane that found it is named
+      if (!first.seen.includes(name)) first.seen.push(name)
+      if (severityRank(finding) < severityRank(first.finding)) first.finding = finding
+    })
+  }
+  const findings = kept
+    .map((item) => {
+      const others = (item.seen || []).filter((other) => other !== item.finding.lane)
+      return others.length > 0 ? Object.assign({}, item.finding, { alsoIn: others }) : item.finding
+    })
+    .sort((a, b) => severityRank(a) - severityRank(b))
+  const reported = rows.filter((row) => row.answer)
+  const approved = reported.length === lanes.length && reported.every((row) => row.answer.verdict === 'APPROVED') && !findings.some(blocks)
+  const heads = [...new Set(reported.map((row) => textOr(row.answer.reviewedHead)).filter((head) => head !== ''))]
+  if (heads.length > 1) log('Warning: the lane judges read different commits: ' + heads.join(', ') + '. The result names the first one as reviewedHead.')
+  const summary = rows.map((row) => ({
+    name: row.lane.name,
+    files: row.lane.files.length,
+    findings: row.answer ? row.answer.findings.length : 0,
+    overlap: [...row.keys].filter((key) => rows.some((other) => other !== row && other.keys.has(key))).length,
+    reported: !!row.answer,
+    verdict: row.answer ? row.answer.verdict : null,
+    report: row.answer && typeof row.answer.report === 'string' ? row.answer.report : laneFile(row.at),
+  }))
+  log('Review lanes merged: ' + summary.map((row) => row.name + ' (' + row.files + ' files, ' + (row.reported ? row.findings + ' findings, ' + row.overlap + ' also in another lane' : 'did not report') + ')').join('; ') + '. Verdict: ' + (approved ? 'APPROVED' : 'NEEDS FIXES') + '.')
+  // report is the folder of the lane reports: each lane names its own file in lanes
+  return Object.assign({ verdict: approved ? 'APPROVED' : 'NEEDS FIXES' }, heads.length > 0 ? { reviewedHead: heads[0] } : {}, { findings, report: reportsDir, lanes: summary })
+}
+// The split runs before the gates start: one call, and only when the lanes can run
+let lanePlan = null
+if (!fix && effectiveRisk === 'high') {
+  if (args.lanes === false) log('Review lanes are switched off (args lanes false): the single judge reviews the whole diff.')
+  else if (!Array.isArray(changedFiles)) log('Review lanes need the list of changed paths, and the path check failed: the single judge reviews the whole diff.')
+  else if (changedFiles.length < 2) log('Review lanes need at least 2 changed paths, and the diff has ' + changedFiles.length + ': the single judge reviews the whole diff.')
+  else {
+    phase('Review lanes')
+    let answer = null
+    try {
+      answer = checkReport(await ask(splitBrief(changedFiles), { label: 'lane split ' + slice, phase: 'Review lanes', agentType: 'ork-researcher', model: 'opus', effort: 'medium', schema: splitSchema }), reportFile('lane-split'), 'the lane splitter')
+    } catch (error) {
+      log('The lane splitter threw: ' + String(error && error.message ? error.message : error))
+    }
+    const split = lanesFrom(answer, changedFiles)
+    if (split.lanes) {
+      lanePlan = split.lanes
+      log('Review lanes: ' + lanePlan.map((lane) => lane.name + ' (' + lane.files.length + ' files)').join(', ') + '. Each lane has its own judge, and the merge is code.')
+    } else {
+      log('The lane split failed (' + split.error + '): the single judge reviews the whole diff, as without lanes.')
+    }
+  }
+}
+
+phase('Gates')
+// With lanes, each lane judge is its own branch next to the gate task, so no parallel() runs inside another
+const tasks = (lanePlan ? [gateTask].concat(lanePlan.map(laneTask)) : [gateTask, judgeTask]).concat([securityTask])
+const parts = await parallel(tasks)
+if (partOf(parts, 0, tasks.length) !== 'done') {
+  log('Warning: the gates and the fix loop stopped on an error. Check the gate result before you trust it.')
+  dead.push(gates
+    ? 'the gates and the fix loop stopped on an error after ' + rounds + ' fix round' + (rounds === 1 ? '' : 's') + ': the gate result is the last one before the error'
+    : 'the gates did not report')
+  // A gate result from before the error is never a pass
+  if (gates && gates.allPass === true) gates = { ...gates, allPass: false }
+} else if (!gates) {
+  dead.push('the gates did not report')
+}
+// The security review is the last branch, so the places of the gates and the judges stay as they were
+let judge = lanePlan ? mergeLanes(lanePlan, lanePlan.map((lane, at) => partOf(parts, at + 1, tasks.length))) : partOf(parts, 1, tasks.length)
+const securityPart = partOf(parts, tasks.length - 1, tasks.length)
+// An answer with no verdict is a review that did not report
+const security = securityPart && typeof securityPart.verdict === 'string' ? securityPart : null
+const judgeName = fix ? 'the re-check' : 'the judge'
+if (!judge) {
+  log('BLOCKED: ' + judgeName + ' did not report, so the run has no verdict.')
+  dead.push(judgeName + ' did not report')
+}
+
+// The security verdict joins the judge verdict. A review that did not report is a dead step and a finding of MEDIUM: the run is
+// BLOCKED and the verdict is NEEDS FIXES. A verdict that is not APPROVED, or a finding of MEDIUM or above, turns APPROVED to NEEDS FIXES.
+if (!security) {
+  log('BLOCKED: the security review did not report, so this change has no security verdict.')
+  dead.push('the security review did not report')
+}
+if (judge) {
+  const secFindings = security
+    ? (Array.isArray(security.findings) ? security.findings : []).map((f) => Object.assign({}, f, { from: 'security' }))
+    : [{ severity: 'MEDIUM', where: 'the security review', problem: 'The security review did not report, so this change has no security verdict.', fix: 'Run the security review again (ork-security) on the same commit.', from: 'security' }]
+  const secTurns = judge.verdict === 'APPROVED' && (!security || security.verdict !== 'APPROVED' || secFindings.some(blocks))
+  if (secTurns) log('The security review did not approve: the verdict turns from APPROVED to NEEDS FIXES.')
+  const own = Array.isArray(judge.findings) ? judge.findings : []
+  judge = Object.assign({}, judge, {
+    verdict: secTurns ? 'NEEDS FIXES' : judge.verdict,
+    findings: secFindings.length > 0 ? own.concat(secFindings).sort((a, b) => severityRank(a) - severityRank(b)) : own,
+  })
+}
+
+// The gate fix check: the judge reviewed the commit before the gate fix rounds, so a short Sonnet check
+// reviews what the rounds committed. Its findings join the judge findings. It turns APPROVED into NEEDS FIXES only with a
+// CRITICAL, HIGH or MEDIUM finding. When it fails, the gate fix commits are not reviewed, so the verdict is NEEDS FIXES.
+// The severity helpers (severityRank, blocks) are above, before the lanes.
 
 // The light re-check: a finding of MEDIUM or higher is NEEDS FIXES, in code too, so a verdict that disagrees with its own findings never passes
 if (lightRound && judge && judge.verdict === 'APPROVED' && Array.isArray(judge.findings) && judge.findings.some((finding) => severityRank(finding) <= 2)) {
@@ -1260,6 +1575,7 @@ if (rounds > 0) {
       extra = (Array.isArray(recheck.findings) ? recheck.findings : []).map((f) => Object.assign({}, f, { from: 'gate fix check' }))
     } else {
       log('The gate fix check failed: the gate fix commits are not reviewed, so the verdict is NEEDS FIXES.')
+      dead.push('the gate fix check did not report')
       extra = [{ severity: 'MEDIUM', where: 'the gate fix commits', problem: 'The gate fix check did not run, so the commits of the gate fix rounds are not reviewed.', fix: 'Review git diff ' + (checkFrom || '<the commit before the fix rounds>') + '..HEAD by hand or with a judge agent, then decide.', from: 'workflow' }]
     }
     const turns = judge.verdict === 'APPROVED' && extra.some(blocks)
@@ -1270,9 +1586,18 @@ if (rounds > 0) {
       verdict: turns ? 'NEEDS FIXES' : judge.verdict,
       findings: extra.length > 0 ? own.concat(extra).sort((a, b) => severityRank(a) - severityRank(b)) : own,
     })
+  } else if (!recheck) {
+    // No judge and no gate fix check: both are dead steps, each with its name
+    log('The gate fix check failed: the gate fix commits are not reviewed.')
+    dead.push('the gate fix check did not report')
   }
 }
 
+// The outcome of the run: BLOCKED names every step that did not report. COMPLETE says only that every step reported:
+// the gates and the verdict still decide the merge.
+const outcome = { state: dead.length > 0 ? 'BLOCKED' : 'COMPLETE', dead }
+if (dead.length > 0) log('The run is BLOCKED: ' + dead.join('; ') + '.')
+
 return finish(fix
-  ? { product, reports: reportsDir, worktree: build.worktree, branch: build.branch, risk: riskInfo, gates: fit(gates, 'the gates'), judge: fit(judge, 'the judge'), recheck: fit(recheck, 'the gate fix check'), rounds, headBeforeFix, mode: 'fix', fixPath: lightEngineer ? (lightOn ? 'light' : 'light-then-full') : 'full', engineerPath: lightEngineer ? 'light' : 'full', recheckPath: lightRound ? 'light' : 'full', lightRefused, judgeFix: fit(judgeFix, 'the judge fix') }
-  : { product, reports: reportsDir, worktree: build.worktree, branch: build.branch, risk: riskInfo, gates: fit(gates, 'the gates'), judge: fit(judge, 'the judge'), recheck: fit(recheck, 'the gate fix check'), rounds, headBeforeFix, build })
+  ? { outcome, product, reports: reportsDir, worktree: build.worktree, branch: build.branch, risk: riskInfo, gates: fit(gates, 'the gates'), judge: fit(judge, 'the judge'), security: fit(security, 'the security review'), recheck: fit(recheck, 'the gate fix check'), rounds, headBeforeFix, mode: 'fix', fixPath: lightEngineer ? (lightOn ? 'light' : 'light-then-full') : 'full', engineerPath: lightEngineer ? 'light' : 'full', recheckPath: lightRound ? 'light' : 'full', lightRefused, judgeFix: fit(judgeFix, 'the judge fix') }
+  : { outcome, product, reports: reportsDir, worktree: build.worktree, branch: build.branch, risk: riskInfo, gates: fit(gates, 'the gates'), judge: fit(judge, 'the judge'), security: fit(security, 'the security review'), recheck: fit(recheck, 'the gate fix check'), rounds, headBeforeFix, build })

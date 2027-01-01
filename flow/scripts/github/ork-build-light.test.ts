@@ -111,6 +111,7 @@ async function run(args: Record<string, unknown>, options: RunOptions = {}) {
       if (options.judgeFix === null) return null;
       return options.judgeFix ?? { worktree: "/somewhere/else", branch: String(args.branch), findingsDone: [{ id: "F1", action: "fixed" }], report: "/tmp/orkus/judge-fix.md" };
     }
+    if (label === "pre-work check") return { output: ["OK open: #12 is open", "OK milestone: milestone m", "OK breakdown: sub-issue of the epic #1", "Pre-work check passed for #12."].join("\n"), exitCode: 0, report: "/tmp/orkus/pre-work-check.md" };
     if (label === "orphan check") return { stopped: [], left: [], errors: [], report: "/tmp/orkus/orphan-check.md" };
     if (label === "issue labels") return { output: JSON.stringify({ labels: (options.labels ?? []).map((name) => ({ name })), number: Number(args.issue) }), report: "/tmp/orkus/issue-labels.md" };
     if (label === "triage severities") return options.triage === undefined ? allLow : options.triage;
@@ -124,6 +125,7 @@ async function run(args: Record<string, unknown>, options: RunOptions = {}) {
     if (label === "risk paths" && options.riskAnswer !== undefined) return options.riskAnswer;
     if (label === "risk paths") return { output: diffPathsLine(`${args.base}...HEAD`, options.riskFiles ?? []), report: "/tmp/orkus/risk-paths.md" };
     if (agentOptions.agentType === "gate-runner") return withGate9(gateAnswers.shift() ?? pass);
+    if (agentOptions.agentType === "ork-security") return { verdict: "APPROVED", findings: [], report: "/tmp/orkus/security.md" };
     if (agentOptions.agentType === "ork-judge") {
       const check = label.startsWith("gate fix check");
       const answer = check ? options.recheck : options.judge;
@@ -135,14 +137,14 @@ async function run(args: Record<string, unknown>, options: RunOptions = {}) {
   return { result, calls, logs };
 }
 
-const labelsOf = (calls: Call[]) => calls.map((call) => String(call.options.label));
+const labelsOf = (calls: Call[]) => calls.map((call) => String(call.options.label)).filter((name) => name !== "pre-work check");
 const callOf = (calls: Call[], start: string) => calls.find((call) => String(call.options.label).startsWith(start))!;
 const gateRunsOf = (calls: Call[]) => calls.filter((call) => String(call.options.label).startsWith("gates round"));
 const gateOf = (result: Record<string, unknown>, number: number) => (result.gates as Gate).gates.find((g) => g.number === number)!;
 
 /** What a call is, for the golden list: label, type, model, effort, phase, isolation and a hash of the brief */
 const fingerprint = (calls: Call[]) =>
-  calls.map((call) => [call.options.label, call.options.agentType, call.options.model, call.options.effort, call.options.phase, call.options.isolation ?? null, createHash("sha1").update(call.prompt).digest("hex").slice(0, 12)]);
+  calls.filter((call) => call.options.label !== "pre-work check" && call.options.agentType !== "ork-security").map((call) => [call.options.label, call.options.agentType, call.options.model, call.options.effort, call.options.phase, call.options.isolation ?? null, createHash("sha1").update(call.prompt).digest("hex").slice(0, 12)]);
 
 
 // The briefs and the call order of a run without fix.light, recorded from the workflow of this version. A change that is meant to
@@ -150,25 +152,25 @@ const fingerprint = (calls: Call[]) =>
 const GOLDEN = {
   fix: [
     ["issue labels","gate-runner","haiku","low","Risk labels",null,"3e158531194e"],
-    ["judge fix M1-S1 schema","ork-engineer","sonnet","medium","Build",null,"a92fabcb32bc"],
+    ["judge fix M1-S1 schema","ork-engineer","sonnet","medium","Build",null,"d1456958b02b"],
     ["risk paths","gate-runner","haiku","low","Risk paths",null,"39a51f25eff5"],
-    ["gates round 0","gate-runner","haiku","low","Gates",null,"3f6c0c448012"],
-    ["re-check M1-S1 schema","ork-judge","opus","medium","Judge",null,"b8e3193c1978"],
-    ["fix round 1","ork-engineer","sonnet","medium","Fix loop",null,"31340d03f5f7"],
-    ["gates round 1","gate-runner","haiku","low","Gates",null,"58331d9a6c69"],
-    ["gate fix check M1-S1 schema","ork-judge","sonnet","medium","Gate fix check",null,"782cb97a0f07"],
+    ["gates round 0","gate-runner","haiku","low","Gates",null,"8ac8ad7df51a"],
+    ["re-check M1-S1 schema","ork-judge","opus","medium","Judge",null,"cf28fb1c0afc"],
+    ["fix round 1","ork-engineer","sonnet","medium","Fix loop",null,"e8d7ae7c57c8"],
+    ["gates round 1","gate-runner","haiku","low","Gates",null,"b9304e305835"],
+    ["gate fix check M1-S1 schema","ork-judge","sonnet","medium","Gate fix check",null,"8ae5abfe59a7"],
     ["orphan check","gate-runner","haiku","low","Orphan check",null,"a524e5b6744c"],
   ],
   build: [
     ["issue labels","gate-runner","haiku","low","Risk labels",null,"630c57b5adf7"],
-    ["plan M1-S1 schema","ork-engineer","opus","high","Plan",null,"e50e7f50724a"],
-    ["build P1 M1-S1 schema","ork-engineer","sonnet","high","Build","worktree","3e6bc768eac3"],
+    ["plan M1-S1 schema","ork-engineer","opus","high","Plan",null,"a92f85ad82c4"],
+    ["build P1 M1-S1 schema","ork-engineer","sonnet","high","Build","worktree","8d09c0344c99"],
     ["risk paths","gate-runner","haiku","low","Risk paths",null,"b5e442664954"],
-    ["gates round 0","gate-runner","haiku","low","Gates",null,"c1033a84bc31"],
-    ["judge M1-S1 schema","ork-judge","opus","medium","Judge",null,"8617112da7de"],
-    ["fix round 1","ork-engineer","sonnet","medium","Fix loop",null,"f682d0262b9a"],
-    ["gates round 1","gate-runner","haiku","low","Gates",null,"7bb801664483"],
-    ["gate fix check M1-S1 schema","ork-judge","sonnet","medium","Gate fix check",null,"f73fb1e20ddc"],
+    ["gates round 0","gate-runner","haiku","low","Gates",null,"792fcda59ac9"],
+    ["judge M1-S1 schema","ork-judge","opus","medium","Judge",null,"d495cf6a974d"],
+    ["fix round 1","ork-engineer","sonnet","medium","Fix loop",null,"00be607e451d"],
+    ["gates round 1","gate-runner","haiku","low","Gates",null,"3c292acea276"],
+    ["gate fix check M1-S1 schema","ork-judge","sonnet","medium","Gate fix check",null,"b9af603290e5"],
     ["orphan check","gate-runner","haiku","low","Orphan check",null,"3b258b2afd6f"],
   ],
 };
@@ -200,7 +202,7 @@ describe("fix.light: the arg check", () => {
   }
 
   it("LT-A3 light is valid only as fix.light: a top level light, with or without fix, is refused and runs no agent", async () => {
-    for (const args of [{ ...githubArgs, light: true }, { ...fixArgs, light: true }, { light: true }]) {
+    for (const args of [{ ...githubArgs, light: true }, { ...fixArgs, light: true }, { issue: 12, light: true }]) {
       const { error, calls } = await errorOf(args);
       expect(error).toContain("args light is not an arg");
       expect(error).toContain("fix.light");
@@ -292,6 +294,7 @@ describe("fix.light: the decision before the engineer", () => {
     const agent = async (prompt: string, options: Record<string, unknown>) => {
       if (options.label === "triage severities") throw new Error("boom");
       if (options.label === "issue labels") return { output: JSON.stringify({ labels: [], number: 12 }), report: "/tmp/r.md" };
+      if (options.label === "pre-work check") return { output: ["OK open: #12 is open", "OK milestone: milestone m", "OK breakdown: sub-issue of the epic #1", "Pre-work check passed for #12."].join("\n"), exitCode: 0, report: "/tmp/orkus/pre-work-check.md" };
       if (options.label === "orphan check") return { stopped: [], left: [], errors: [], report: "/tmp/o.md" };
       if (options.label === "risk paths") return { output: diffPathsLine("origin/milestone/shop-m1...HEAD", []), report: "/tmp/p.md" };
       if (options.agentType === "ork-engineer") return { worktree: "/w", branch: "slice/12-m1-s1-schema", findingsDone: [], report: "/tmp/e.md" };
@@ -761,7 +764,7 @@ describe("fix.light: the gate fix loop and the re-check", () => {
 
   it("LT-E7 the call order of a light round, and the orphan check at the end", async () => {
     const { calls } = await run(lightArgs, { lightFiles: DOCS_ONLY });
-    expect(labelsOf(calls)).toEqual(["issue labels", "triage severities", "judge fix M1-S1 schema", "light paths", "risk paths", "gates round 0", "re-check M1-S1 schema", "orphan check"]);
+    expect(labelsOf(calls)).toEqual(["issue labels", "triage severities", "judge fix M1-S1 schema", "light paths", "risk paths", "gates round 0", "re-check M1-S1 schema", "security re-check M1-S1 schema", "orphan check"]);
   });
 
   it("LT-E8 a light run that is refused after the engineer still ends with the orphan check", async () => {
@@ -807,13 +810,13 @@ describe("fix.light: the result fields", () => {
 const GOLDEN2 = {
   fixHigh: [
     ["issue labels","gate-runner","haiku","low","Risk labels",null,"3e158531194e"],
-    ["judge fix M1-S1 schema","ork-engineer","opus","high","Build",null,"1ced7bc2e20c"],
+    ["judge fix M1-S1 schema","ork-engineer","opus","high","Build",null,"b88377b5cd90"],
     ["risk paths","gate-runner","haiku","low","Risk paths",null,"39a51f25eff5"],
-    ["gates round 0","gate-runner","haiku","low","Gates",null,"3f6c0c448012"],
-    ["re-check M1-S1 schema","ork-judge","opus","medium","Judge",null,"f2105ca182bb"],
-    ["fix round 1","ork-engineer","opus","high","Fix loop",null,"31340d03f5f7"],
-    ["gates round 1","gate-runner","haiku","low","Gates",null,"58331d9a6c69"],
-    ["gate fix check M1-S1 schema","ork-judge","sonnet","high","Gate fix check",null,"4db701558c36"],
+    ["gates round 0","gate-runner","haiku","low","Gates",null,"8ac8ad7df51a"],
+    ["re-check M1-S1 schema","ork-judge","opus","medium","Judge",null,"4ecb1e8ebda5"],
+    ["fix round 1","ork-engineer","opus","high","Fix loop",null,"e8d7ae7c57c8"],
+    ["gates round 1","gate-runner","haiku","low","Gates",null,"b9304e305835"],
+    ["gate fix check M1-S1 schema","ork-judge","sonnet","high","Gate fix check",null,"65db0ec362b2"],
     ["orphan check","gate-runner","haiku","low","Orphan check",null,"a524e5b6744c"],
   ],
   results: {"fix":"45d432ec9b23","build":"5b010fa37362","fixHigh":"50fcbe118d95","fixFailed":"1d31734f737f"},
@@ -823,7 +826,8 @@ const GOLDEN2 = {
 };
 
 const sha = (value: unknown) => createHash("sha1").update(JSON.stringify(value)).digest("hex").slice(0, 12);
-const NEW_FIELDS = ["fixPath", "engineerPath", "recheckPath", "lightRefused"];
+// outcome is the field of the null-safe merges: the old objects stay pinned without it, and LT-G4 checks its value
+const NEW_FIELDS = ["fixPath", "engineerPath", "recheckPath", "lightRefused", "outcome", "security"];
 const withoutNew = (result: Record<string, unknown>) => Object.fromEntries(Object.entries(result).filter(([key]) => !NEW_FIELDS.includes(key)));
 const failHigh: Gate = { allPass: false, head: HEAD0, gates: [{ number: 4, result: "FAIL" }] };
 
@@ -852,9 +856,11 @@ describe("fix.light: nothing changes without it", () => {
     expect(Object.keys(withoutNew(fixRun.result))).toEqual(GOLDEN2.fixKeys);
     expect(sha(withoutNew(fixRun.result))).toBe(GOLDEN2.results.fix);
     expect(sha(withoutNew(buildRun.result))).toBe(GOLDEN2.results.build);
-    expect(Object.keys(buildRun.result)).toEqual(GOLDEN2.buildKeys);
+    expect(Object.keys(withoutNew(buildRun.result))).toEqual(GOLDEN2.buildKeys);
+    expect(Object.keys(buildRun.result).filter((key) => !GOLDEN2.buildKeys.includes(key))).toEqual(["outcome", "security"]);
     expect(sha(withoutNew(highRun.result))).toBe(GOLDEN2.results.fixHigh);
     for (const one of [fixRun, highRun]) expect(one.result).toMatchObject({ fixPath: "full", engineerPath: "full", recheckPath: "full", lightRefused: null });
+    for (const one of [fixRun, buildRun, highRun]) expect(one.result.outcome).toEqual({ state: "COMPLETE", dead: [] });
   });
 
   it("LT-G5 the return of a failed judge fix engineer is the old object plus the new fields", async () => {

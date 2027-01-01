@@ -505,7 +505,7 @@ describe("the args reach ork-build", () => {
       const prompts: string[] = [];
       const logs: string[] = [];
       // The label node answers no labels and is not counted below. The planner answers nothing, so the run stops right after the arg check and the plan step
-      const result = await workflow(args, async (prompt: string, options: { label?: string }) => (options.label === "issue labels" ? { output: JSON.stringify({ labels: [], number: Number(args.issue) }), report: "r" } : (prompts.push(prompt), null)), async () => [], () => {}, (line: string) => logs.push(line));
+      const result = await workflow(args, async (prompt: string, options: { label?: string }) => (options.label === "pre-work check" ? { output: ["OK open: #12 is open", "OK milestone: milestone m", "OK breakdown: sub-issue of the epic #1", "Pre-work check passed for #12."].join("\n"), exitCode: 0, report: "/tmp/orkus/pre-work-check.md" } : options.label === "issue labels" ? { output: JSON.stringify({ labels: [], number: Number(args.issue) }), report: "r" } : (prompts.push(prompt), null)), async () => [], () => {}, (line: string) => logs.push(line));
       expect(logs.join("\n"), JSON.stringify(args)).not.toContain("Bad args");
       expect(result.error).toBe("plan failed");
       // The planner, and the final orphan check
@@ -527,7 +527,7 @@ describe("the args reach ork-build", () => {
     expect(args.product).toBe("billing");
     const prompts: string[] = [];
     const logs: string[] = [];
-    const result = await workflow(args, async (prompt: string, options: { label?: string }) => (options.label === "issue labels" ? { output: JSON.stringify({ labels: [], number: Number(args.issue) }), report: "r" } : (prompts.push(prompt), null)), async () => [], () => {}, (line: string) => logs.push(line));
+    const result = await workflow(args, async (prompt: string, options: { label?: string }) => (options.label === "pre-work check" ? { output: ["OK open: #12 is open", "OK milestone: milestone m", "OK breakdown: sub-issue of the epic #1", "Pre-work check passed for #12."].join("\n"), exitCode: 0, report: "/tmp/orkus/pre-work-check.md" } : options.label === "issue labels" ? { output: JSON.stringify({ labels: [], number: Number(args.issue) }), report: "r" } : (prompts.push(prompt), null)), async () => [], () => {}, (line: string) => logs.push(line));
     expect(logs.join("\n")).not.toContain("Bad args");
     expect(result.error).toBe("plan failed");
     // The planner, and the final orphan check

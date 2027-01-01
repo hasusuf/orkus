@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse hook: the checker agents of Ork are read only.
 //
-// The checkers are ork-judge, ork-researcher, gate-runner and ork-qa. They read the repo and write their report under
+// The checkers are ork-judge, ork-researcher, gate-runner, ork-qa, ork-security, ork-ops and ork-release (the last two also get the operations rules below). They read the repo and write their report under
 // /tmp/orkus/. They never change the repo. The hook is set up in .claude/settings.json as a PreToolUse hook on
 // Edit, Write, MultiEdit, NotebookEdit and Bash. Claude Code gives it the call as JSON on stdin
 // ({ agent_type, tool_name, tool_input, cwd }). When agent_type is missing or is not a checker, the hook exits 0 at once.
@@ -20,6 +20,11 @@
 //      quotes, comments and here-documents is not a command, the chain operators split commands, and the script of
 //      bash -c, sh -c and eval is scanned too. A git call built at run time is not seen.
 //
+// ork-ops and ork-release also get the operations rules (refusedOps). The hook is DEFENSE IN DEPTH against mistakes, not a sandbox: it reads the
+// text of a command, so a deliberate bypass exists (a script run by path with a tool that the scan does not know, a pipe into xargs, find -exec,
+// a call built at run time). The cheap ones are closed (a shell or node or python that reads a script from a pipe or from -c/--eval, a shell file,
+// source, a node file outside scripts/github of this repo); the rest is not chased.
+//
 // Like the runners hook, it fails open: bad JSON or another tool exits 0, and a bug in the hook exits 1 (the call runs).
 
 import { spawnSync } from "node:child_process";
@@ -31,7 +36,27 @@ const HOOK_FILE = ".claude/hooks/read-only-checkers.mjs";
 const MAX_DEPTH = 5;
 
 /** The agent types that must not change the repo. */
-export const CHECKERS = ["ork-judge", "ork-researcher", "gate-runner", "ork-qa"];
+export const CHECKERS = ["ork-judge", "ork-researcher", "gate-runner", "ork-qa", "ork-security", "ork-ops", "ork-release"];
+
+/**
+ * The checkers that also get the operations rules. ork-ops reads production and ork-release prepares and
+ * records a release. Neither changes production or ships: a Bash command may not run deploy-all.sh, garden deploy, kubectl with a verb
+ * other than get, describe, logs, top or rollout status, git push, gh pr merge or gh release create (also edit, delete, upload). ork-release
+ * runs no kubectl at all, because it holds no production context. Neither reaches a server through ssh, scp, sftp or rsync to another host, unless the
+ * exact call is in REMOTE_ALLOWED. A call built at run time is not seen (the same limit as the git scan).
+ */
+export const OPS_AGENTS = ["ork-ops", "ork-release"];
+export const KUBECTL_VERBS = ["get", "describe", "logs", "top", "events", "version"];
+/** Read only verbs that need a second word: kubectl rollout status and history, auth can-i, config current-context and get-contexts. `config use-context` stays refused. */
+const KUBECTL_PAIRS = { rollout: ["status", "history"], auth: ["can-i"], config: ["current-context", "get-contexts"] };
+
+/** The commands that reach a server. A shell on a server could change production, and this hook cannot see what runs there. */
+const REMOTE_TOOLS = ["ssh", "scp", "sftp", "rsync"];
+/**
+ * The remote calls that ork-ops and ork-release may still make: a project lists its own read only calls here, each as the whole command, for example
+ * "ssh ops@app.example.com uptime". A call passes only when every word is the same, so one more flag or word is refused. Empty: no call passes.
+ */
+export const REMOTE_ALLOWED = [];
 
 /**
  * The files a checker may still write inside the repo, as patterns relative to the main tree or worktree root.
@@ -355,6 +380,97 @@ function refusedArchiveFlag(rest) {
   return null;
 }
 
+/** The flags of kubectl that take a value, so the word after one is not the verb. */
+const KUBECTL_VALUE_FLAGS = names("--context -n --namespace --kubeconfig --cluster --user -s --server --request-timeout --as --as-group --token --certificate-authority --client-certificate --client-key --cache-dir --profile");
+
+/** A node file that ork-ops and ork-release may run: a .mjs file directly in scripts/github of the main tree or a worktree (a path that merely contains scripts/github elsewhere is refused). */
+function allowedNodeFile(file, ctx) {
+  if (file.includes("..") || !/^[A-Za-z0-9._-]+\.mjs$/.test(path.basename(file))) return false;
+  const resolved = realPathOf(path.resolve(ctx.cwd, file));
+  const roots = ctx.roots.length > 0 ? ctx.roots : [realPathOf(ctx.cwd)];
+  return roots.some((root) => path.dirname(resolved) === path.join(root, "scripts", "github"));
+}
+
+/** True when a rsync call reaches another host: host:path, host::module, rsync://, or a remote shell flag. A copy between local folders does not. */
+const rsyncIsRemote = (args) => args.some((arg) => (arg.startsWith("-") ? /^--rsh\b/.test(arg) || /^-[A-Za-z]*e/.test(arg) : /^[^/]*:/.test(arg)));
+
+/** The refused operations call of one command as text (for example `kubectl delete`), or null. */
+function refusedOpsCall(name, args, type, ctx) {
+  if (name === "deploy-all.sh") return "deploy-all.sh";
+  if (name === "garden" && args.some((arg) => !arg.startsWith("-") && arg === "deploy")) return "garden deploy";
+  if (name === "kubectl") {
+    if (type === "ork-release") return "kubectl (ork-release holds no production context)";
+    const words = [];
+    for (let i = 0; i < args.length; i++) {
+      if (args[i].startsWith("-")) i += args[i].includes("=") || !KUBECTL_VALUE_FLAGS.has(args[i]) ? 0 : 1;
+      else words.push(args[i]);
+    }
+    const [verb, next] = words;
+    if (verb === undefined) return null;
+    if (KUBECTL_VERBS.includes(verb)) return null;
+    if (Object.hasOwn(KUBECTL_PAIRS, verb) && KUBECTL_PAIRS[verb].includes(next)) return null;
+    return `kubectl ${verb}${Object.hasOwn(KUBECTL_PAIRS, verb) && next ? ` ${next}` : ""}`;
+  }
+  if (REMOTE_TOOLS.includes(name) && (name !== "rsync" || rsyncIsRemote(args))) {
+    const call = [name, ...args].join(" ");
+    return (ctx.remoteAllowed ?? REMOTE_ALLOWED).includes(call) ? null : `${name} (a server is reached only by a call in REMOTE_ALLOWED)`;
+  }
+  // A script that the agent wrote could hold any command and the scan would not see it: ork-ops and ork-release run no shell file,
+  // no shell that reads a script from a pipe, no source, no inline node or python code, and no node file outside scripts/github of this repo
+  // (the scripts of the flow, which are reviewed). bash -c and eval are scanned. This is defense in depth against mistakes, not a sandbox.
+  if (SHELLS.has(name) && !args.some((arg) => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))) return `${name} <file or stdin>`;
+  if (name === "source" || name === ".") return `${name} <file>`;
+  if (/^python[0-9.]*$/.test(name) && (args.length === 0 || args.some((arg) => arg === "-" || /^-[A-Za-z]*c[A-Za-z]*$/.test(arg)))) return `${name} -c or stdin`;
+  if (name === "node") {
+    if (args.some((arg) => /^(--eval|--print|-e|-p|-pe)(=.*)?$/.test(arg))) return "node --eval";
+    const file = args.find((arg) => !arg.startsWith("-"));
+    if (args.length === 0 || args.includes("-")) return "node <stdin>";
+    if (file !== undefined && !allowedNodeFile(file, ctx)) return "node <file outside scripts/github>";
+  }
+  if (name === "git") {
+    const valueFlags = names("-C -c --git-dir --work-tree --namespace --super-prefix --config-env");
+    let i = 0;
+    while (i < args.length && args[i].startsWith("-")) i += valueFlags.has(args[i]) ? 2 : 1;
+    if (args[i] === "push") return "git push";
+  }
+  if (name === "gh") {
+    const words = args.filter((arg) => !arg.startsWith("-"));
+    if (words[0] === "pr" && words[1] === "merge") return "gh pr merge";
+    if (words[0] === "release" && ["create", "edit", "delete", "upload"].includes(words[1])) return `gh release ${words[1]}`;
+  }
+  return null;
+}
+
+/**
+ * The first refused operations call in a Bash command, as text, or null. Only for OPS_AGENTS.
+ * @param {string} command
+ * @param {string} type
+ * @param {number} depth
+ * @returns {string | null}
+ */
+export function refusedOps(command, type, depth = 0, ctx = { cwd: process.cwd(), roots: [] }) {
+  for (const words of commandsOf(command, depth)) {
+    const [first, ...args] = commandStart(words);
+    if (first === undefined) continue;
+    const name = path.basename(first);
+    const refused = refusedOpsCall(name, args, type, ctx);
+    if (refused) return refused;
+    if (SHELLS.has(name) || name === "eval") {
+      let script = null;
+      if (name === "eval") script = args.join(" ");
+      else {
+        const flag = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg));
+        if (flag >= 0 && args[flag + 1] !== undefined) script = args[flag + 1];
+      }
+      if (script !== null && depth < MAX_DEPTH) {
+        const nested = refusedOps(script, type, depth + 1, ctx);
+        if (nested) return nested;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * The first refused git call in a Bash command, as text (for example `git commit`), or null.
  * @param {string} command
@@ -414,6 +530,13 @@ export function runHook(raw, env, write) {
 
   if (tool === "Bash") {
     if (typeof toolInput.command !== "string" || toolInput.command === "") return 0;
+    if (OPS_AGENTS.includes(type)) {
+      const op = refusedOps(toolInput.command, type, 0, { cwd, roots: repoRoots(env.CLAUDE_PROJECT_DIR || cwd) });
+      if (op !== null) {
+        write(`${HOOK_FILE}: ${type} may not run "${op}" in the command: ${clip(toolInput.command)}. ${type} reads production and records, and never changes production or ships: the orchestrator does that, under the rules of the owner. Allowed: kubectl get, describe, logs, top and rollout status (ork-ops only), curl, read-only git, and the remote calls in REMOTE_ALLOWED of this hook.\n`);
+        return 2;
+      }
+    }
     const refused = refusedGit(toolInput.command);
     if (refused === null) return 0;
     write(refusal(type, "Bash", `"${refused}" in the command: ${clip(toolInput.command)}. A checker may run only read-only git (status, diff, log, show, rev-parse, merge-base, ls-files, ls-tree, cat-file, grep, blame, rev-list, describe, shortlog, for-each-ref, fetch, archive to stdout, worktree list, branch to list)`));

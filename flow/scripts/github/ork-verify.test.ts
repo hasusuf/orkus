@@ -324,6 +324,34 @@ describe("ork-verify with recheck: the short path runs only the check scripts", 
     expect(failedSuite.logs.join("\n")).toContain("The default suite has 2 failure(s), so the short path is NEEDS FIXES.");
   });
 
+  const hostRun = (command: string) => run({ recheck: { checks: [{ item: "L3", command, pass: "exit code 0" }], suite } }, { checks: { results: [{ item: "L3", result: "PASS" }] } });
+
+  it.each([
+    "curl -s https://app.example.com/api/health",
+    "curl -s http://app.example.com",
+    "curl -s app.example.com/api/health",
+    "curl -s app.example.com:443/api/health",
+    "curl -s https://app.example.com:8443/",
+    "curl -s www.app.example.com",
+    "curl -s APP.EXAMPLE.COM/api/health",
+    "curl -s HTTPS://App.Example.Com",
+    "BASE_URL=app.example.com npx playwright test",
+    "curl --url='app.example.com'",
+    "curl -H 'Host: app.example.com' localhost:3000",
+    "ssh ops@app.example.com uptime",
+    "curl -s app.example.com.",
+    "kubectl --context dev-cluster -n APP-PROD get pods",
+  ])("PH-1 refuses a check that names production: %s", async (command) => {
+    const { result, calls } = await hostRun(command);
+    expect(String(result.error)).toContain("a command names production");
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each(["curl -s localhost:3000/api/health", "curl -s https://app.dev.example.test/", "curl -s dev.app.example.com", "curl -s staging-app.example.com", "curl -s https://myapp.example.com"])("PH-2 accepts a check on another host: %s", async (command) => {
+    const { result } = await hostRun(command);
+    expect(result).toMatchObject({ mode: "recheck", verdict: "PASS" });
+  });
+
   it("accepts a kubectl call with --context dev-cluster on every call", async () => {
     const pods = { item: "L3", command: "kubectl --context dev-cluster -n app-dev get pods && kubectl --context=dev-cluster -n app-dev logs deploy/app-web --tail=5", pass: "exit code 0" };
     const { result, calls } = await run({ recheck: { checks: [pods], suite } }, { checks: { results: [{ item: "L3", result: "PASS" }] } });
@@ -376,6 +404,15 @@ describe("ork-verify product", () => {
     const short = await run({ recheck: { checks, suite } }, { checks: { results: [{ item: "L1", result: "PASS" }] } });
     expect(short.calls[0].prompt).not.toContain("Product: ");
     expect(short.result).toMatchObject({ product: "shop", mode: "recheck" });
+  });
+
+  it("SEC-V1: the security pass is a call of ork-security (Opus, high effort), and a missing answer is a dead step that blocks the run as before", async () => {
+    const { calls, result } = await run({}, {});
+    expect(callOf(calls, "security pass")!.options).toMatchObject({ agentType: "ork-security", model: "opus", effort: "high", phase: "QA and security" });
+    const missing = await run({}, { security: null });
+    expect((missing.result.outcome as { state: string; dead: string[] }).state).toBe("BLOCKED");
+    expect((missing.result.outcome as { dead: string[] }).dead).toContain("the security pass did not report");
+    expect(result).toBeTruthy();
   });
 
   it("PV-2: the shop briefs carry the security pass and the personas of the shop row", async () => {
@@ -761,5 +798,56 @@ describe("ork-verify final orphan check", () => {
     expect(schema).toContain("required: ['pid', 'program']");
     expect(schema.match(/required: \['pid', 'program'\], additionalProperties: false/g)).toHaveLength(2);
     expect(text).toContain("Never run ps, lsof or any other command to add a command line");
+  });
+});
+
+describe("ork-verify: the security pass and the designer get different slices of the surface", () => {
+  const securityList = "Your slice of the surface: the routes, the data and the permissions. Work from the routes, the server actions and the queries that the diff adds or changes. For each one: who may call it, what data it reads and writes, and what each role gets back.";
+  const designerList = "Your slice of the surface: the screens, by persona. For each persona: the pages it can open, every state of each page (loading, empty, error, success), the wording and the layout.";
+  // The product rows of the workflow, read from the file: the security text and the personas of each product
+  const rowsMatch = text.match(/const PRODUCTS = (\{[\s\S]*?\n\})\n/);
+  const PRODUCTS = rowsMatch ? (new Function(`return ${rowsMatch[1]}`)() as Record<string, { security: string; personas: string }>) : {};
+
+  it("SL-1 the security pass gets the routes, the data and the permissions, and is told that the screens are not its slice", async () => {
+    const { calls } = await run({});
+    const prompt = callOf(calls, "security pass")!.prompt;
+    expect(prompt).toContain(securityList);
+    expect(prompt).toContain("The screens belong to another reviewer: do not review them.");
+  });
+
+  it("SL-2 the designer gets the screens by persona, and is told that the routes, the data and the permissions are not its slice", async () => {
+    const { calls } = await run({});
+    const prompt = callOf(calls, "designer verdict")!.prompt;
+    expect(prompt).toContain(designerList);
+    expect(prompt).toContain("The routes, the data and the permissions belong to the security pass: do not review them again, and report an access problem only when a screen shows it to a persona.");
+  });
+
+  it("SL-3 neither brief repeats the list of the other, for every product", async () => {
+    expect(Object.keys(PRODUCTS).sort()).toEqual(["billing", "shop", "site"]);
+    for (const product of Object.keys(PRODUCTS)) {
+      const { calls } = await run({ product });
+      const security = callOf(calls, "security pass")!.prompt;
+      const designer = callOf(calls, "designer verdict")!.prompt;
+      // The security pass holds no persona list and no screen list
+      expect(security, product).not.toContain(PRODUCTS[product].personas);
+      expect(security, product).not.toContain(designerList);
+      expect(security, product).not.toContain("every state of each page");
+      expect(security, product).not.toContain("the wording and the layout");
+      // The designer holds no route, data or permission list
+      expect(designer, product).not.toContain(PRODUCTS[product].security);
+      expect(designer, product).not.toContain(securityList);
+      expect(designer, product).not.toContain("who may call it");
+      // Each brief keeps its own list
+      expect(security, product).toContain(PRODUCTS[product].security);
+      expect(designer, product).toContain(`test as each persona (${PRODUCTS[product].personas}).`);
+    }
+  });
+
+  it("SL-4 the slices change no output: the schemas of the two steps and the keys of the result stay", async () => {
+    const { calls, result } = await run({}, { qa: qaFail, security: secLow, designer: needsFixes, escapes: { escapes: [row()] } });
+    expect(callOf(calls, "security pass")!.options.schema).toMatchObject({ required: ["verdict", "findings", "report"] });
+    expect(callOf(calls, "designer verdict")!.options.schema).toMatchObject({ required: ["verdict", "items", "report"] });
+    expect(Object.keys(result).sort()).toEqual(["designer", "escapes", "orphans", "outcome", "product", "qa", "reports", "security", "shortPath"]);
+    expect(result).toMatchObject({ qa: qaFail, security: secLow, designer: needsFixes });
   });
 });

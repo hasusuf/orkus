@@ -5,6 +5,7 @@
   "description": "Issues of the repository by delivery stage",
   "readme": "Tracks every issue of the repository. Status follows the delivery flow in docs/process/delivery-flow.md: Backlog, Ready, In progress, In review, QA validation, Decision, Done. Priority (the same as the priority label), Size and Track sit next to Status. An issue is Ready only when it meets the Definition of Ready (delivery flow, section 6). The orchestrator adds each new issue, moves its Status at each step, and picks the next item with scripts/github/next-ready.mjs. A closed issue moves to Done by itself.",
   "repo": "<owner>/<repository>",
+  "secondReviewer": false,
   "statusOptions": [
     {
       "name": "Backlog",
