@@ -324,6 +324,34 @@ describe("ork-verify with recheck: the short path runs only the check scripts", 
     expect(failedSuite.logs.join("\n")).toContain("The default suite has 2 failure(s), so the short path is NEEDS FIXES.");
   });
 
+  const hostRun = (command: string) => run({ recheck: { checks: [{ item: "L3", command, pass: "exit code 0" }], suite } }, { checks: { results: [{ item: "L3", result: "PASS" }] } });
+
+  it.each([
+    "curl -s https://app.example.com/api/health",
+    "curl -s http://app.example.com",
+    "curl -s app.example.com/api/health",
+    "curl -s app.example.com:443/api/health",
+    "curl -s https://app.example.com:8443/",
+    "curl -s www.app.example.com",
+    "curl -s APP.EXAMPLE.COM/api/health",
+    "curl -s HTTPS://App.Example.Com",
+    "BASE_URL=app.example.com npx playwright test",
+    "curl --url='app.example.com'",
+    "curl -H 'Host: app.example.com' localhost:3000",
+    "ssh ops@app.example.com uptime",
+    "curl -s app.example.com.",
+    "kubectl --context dev-cluster -n APP-PROD get pods",
+  ])("PH-1 refuses a check that names production: %s", async (command) => {
+    const { result, calls } = await hostRun(command);
+    expect(String(result.error)).toContain("a command names production");
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each(["curl -s localhost:3000/api/health", "curl -s https://app.dev.example.test/", "curl -s dev.app.example.com", "curl -s staging-app.example.com", "curl -s https://myapp.example.com"])("PH-2 accepts a check on another host: %s", async (command) => {
+    const { result } = await hostRun(command);
+    expect(result).toMatchObject({ mode: "recheck", verdict: "PASS" });
+  });
+
   it("accepts a kubectl call with --context dev-cluster on every call", async () => {
     const pods = { item: "L3", command: "kubectl --context dev-cluster -n app-dev get pods && kubectl --context=dev-cluster -n app-dev logs deploy/app-web --tail=5", pass: "exit code 0" };
     const { result, calls } = await run({ recheck: { checks: [pods], suite } }, { checks: { results: [{ item: "L3", result: "PASS" }] } });

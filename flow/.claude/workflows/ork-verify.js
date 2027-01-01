@@ -76,8 +76,10 @@ const isCount = (value) => Number.isInteger(value) && value >= 0
 // A check runs on Garden only. These names belong to production (SAMPLE values: the context, the namespace and the
 // host of production of the project go here), and a kubectl call with no --context dev-cluster uses the
 // production context, which is the default context. Each kubectl call of a command needs its own --context dev-cluster.
+// The host counts with or without https://, with a port, and in upper or lower case. A longer name that only ends like it
+// (dev.app.example.com, staging-app.example.com) is another host.
 const touchesProduction = (command) =>
-  /prod-cluster|app-prod|https?:\/\/(www\.)?app\.example\.com\b/.test(command) ||
+  /prod-cluster|app-prod|(?<![A-Za-z0-9_.-])(?:www\.)?app\.example\.com\b/i.test(command) ||
   command.split(/\bkubectl\b/).slice(1).some((call) => !/^[^;&|\n]*--context[= ]dev-cluster\b/.test(call))
 let argError = null
 if (!mainOk) argError = 'args main must be the absolute path of the main tree of the project (letters, digits, dot, dash, underscore and slash)'
