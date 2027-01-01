@@ -28,6 +28,25 @@ export const MAX_PAGES = 30;
 export class ReadError extends Error {}
 
 /**
+ * True when the project has a second reviewer: the field secondReviewer of its .github/project.json. The second reviewer is optional, so a missing file
+ * or a missing field means no. A file that cannot be read, or a value that is not true or false, is an error and never a silent no: a typing mistake must
+ * not drop a required line.
+ */
+export function hasSecondReviewer(root = projectRoot()) {
+  let text;
+  try {
+    text = readFileSync(path.join(root, ".github/project.json"), "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw new ReadError(`cannot read .github/project.json: ${firstLine(error?.message)}`);
+  }
+  const value = parseJson(text, ".github/project.json")?.secondReviewer;
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") throw new ReadError("the field secondReviewer of .github/project.json must be true or false");
+  return value;
+}
+
+/**
  * The default gh runner: `env -u NODE_OPTIONS gh api <endpoint>`, a GET unless `post` is given (a JSON object sent on stdin). It returns
  * { status, stdout, stderr } and never throws, so that a test needs no gh and a missing parent (HTTP 404) can be told from a failure.
  */

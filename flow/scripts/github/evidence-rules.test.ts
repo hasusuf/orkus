@@ -89,7 +89,16 @@ describe("TB-2 kindOf (section 3): from the diff and the branches, never from a 
 });
 
 describe("TB-3 the rows: the lines of each kind at merge-check, READY and PASS", () => {
-  const req = (c: string[], target: string, stage: string) => requiredLines(new Set(c), target, stage);
+  const req = (c: string[], target: string, stage: string) => requiredLines(new Set(c), target, stage, true);
+  it("TB-3h with no second reviewer (the default) no class, target and stage needs a Second line, and every other line stays", () => {
+    for (const c of [["N"], ["G"], ["D"], ["T"], ["A"], ["U"], ["A", "U", "G"]]) {
+      for (const target of ["main", "milestone", "other"]) {
+        for (const stage of ["merge", "ready", "pass"]) {
+          expect(requiredLines(new Set(c), target, stage), `${c} ${target} ${stage}`).toEqual({ ...req(c, target, stage), second: false });
+        }
+      }
+    }
+  });
   it("TB-3a (a) no-app-code: Tests at merge and at PASS, no READY", () => {
     expect(req(["N"], "main", "merge")).toMatchObject({ pr: ["tests"], garden: [], second: false, applicable: true });
     expect(req(["N"], "main", "pass")).toMatchObject({ pr: ["tests"], applicable: true });

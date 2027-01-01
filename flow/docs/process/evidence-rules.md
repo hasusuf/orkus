@@ -27,7 +27,9 @@ One normative table. It replaces the case by case rules of delivery-flow.md sect
 - `N-only`: every path in the diff is class N.
 - `TN-only`: every path in the diff is class T or N.
 
-**Build B**: the Garden build (commit and tag) named by the Second line, or by the QA line before a Second line exists.
+**The second reviewer is optional.** The field `secondReviewer` of `.github/project.json` says if the project has one: `true` or `false`, and a missing field means `false`. With `false` no row needs a Second line: read each "Second" in this file as not needed. Every other line stays. The newest QA line then names the build B, also for a release head (row j). Another value, or a file that is not JSON, is an error with exit 2, never a pass.
+
+**Build B**: the Garden build (commit and tag) named by the Second line, or by the QA line before a Second line exists or in a project with no second reviewer.
 
 **Squash carry**: a line of PR p counts for a build B when p names the issue, merged by squash with merge commit S, and S is B or an ancestor of B. Only READY, PASS and the range check R use carry. merge-check never does for the PR's own lines.
 

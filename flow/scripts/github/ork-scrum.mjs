@@ -18,6 +18,10 @@
 // needs the recorded pass of each story (a ref that is the head or an ancestor of it) and, on the head, Security, QA, Gates, the designer for UI paths,
 // and the second reviewer's line. See epicProblems.
 //
+// THE SECOND REVIEWER is optional: the field secondReviewer of .github/project.json (true or false, false when it is missing). Without one no line
+// "Second reviewer: ..." is needed, and the newest QA line names the build, for a PR, a milestone and a release. What is said below about the second
+// reviewer holds only for a project that has one. Without one the final run follows the READY run at once.
+//
 // TWO RUNS. Ork Scrum runs twice:
 //   1. --ready, before the Garden review: the structure and the Judge, Security, QA and Gates lines (9 of 9), on one build. The build is the commit of the
 //      QA run on Garden (for a slice story, the lines of the slice name the slice head and the squash merge of its PR carries them into that build). The second
@@ -60,7 +64,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { projectRoot } from "./project-root.mjs";
 import { LINES, classify, driftOk, gardenProblems, isMilestonePr, kindOf, parseLines, prLineProblems, rangeCheck, realGit, requiredLines } from "./evidence-rules.mjs";
-import { EPIC_LABEL, REPO, ReadError, firstLine, ghRunner, hasMarker, milestoneTitle, readCommentBodies, readComments, readIssue, readList, readObject, readParent } from "./flow-gh.mjs";
+import { EPIC_LABEL, REPO, ReadError, firstLine, ghRunner, hasMarker, hasSecondReviewer, milestoneTitle, readCommentBodies, readComments, readIssue, readList, readObject, readParent } from "./flow-gh.mjs";
 
 export { EPIC_LABEL, REPO, ReadError, ghRunner };
 export const CHECKS = ["milestone", "breakdown", "children", "parent", "pull-request", "evidence"];
@@ -183,6 +187,7 @@ const loadLines = (run, numbers) => parseLines([...new Set(numbers)].flatMap((n,
  */
 function evidenceCheck({ run, git, prs, stage, extraSources = [], epicPath = false }) {
   const problems = [];
+  const hasSecond = hasSecondReviewer();
   const milestoneBuilds = new Map();
   const infos = prs.map((p) => ({ ...p, kind: kindOf({ names: p.names, base: p.base, headRef: p.headRef, epicPath }) }));
   // The Garden lines of a slice come with the milestone build, so the milestone PR is looked up for READY and PASS, not at the merge of the slice
@@ -195,7 +200,7 @@ function evidenceCheck({ run, git, prs, stage, extraSources = [], epicPath = fal
   const groups = new Map();
   let applicable = false;
   for (const p of infos) {
-    const req = requiredLines(p.kind.classes, p.kind.target, stage);
+    const req = requiredLines(p.kind.classes, p.kind.target, stage, hasSecond);
     if (!req.applicable) continue;
     applicable = true;
     const names = p.kind.id === "i" ? req.pr.filter((n) => n !== "judge") : req.pr;
@@ -209,7 +214,7 @@ function evidenceCheck({ run, git, prs, stage, extraSources = [], epicPath = fal
     } else if (p.kind.target === "milestone" && classify(p.names).app) {
       const buildPr = milestoneBuilds.get(p.base);
       if (stage !== "merge") {
-        const g = groups.get(`m:${p.base}`) ?? { buildPr, ui: false, heads: [], merged: [], second: true, gates: true };
+        const g = groups.get(`m:${p.base}`) ?? { buildPr, ui: false, heads: [], merged: [], second: hasSecond, gates: true };
         g.ui = g.ui || p.kind.classes.has("U");
         if (p.merged) g.merged.push(p);
         groups.set(`m:${p.base}`, g);
@@ -515,7 +520,7 @@ function readRangeCommits(run, base, head) {
 
 /**
  * Row j (the release head): when any PR of the range has U or A paths, the release head must be the approved build B (the commit of the newest
- * "Second reviewer: APPROVED" line among the PRs of the range) or differ from B only by T and N paths, so that production never ships a main head that no
+ * "Second reviewer: APPROVED" line among the PRs of the range, or of the newest "QA: PASS" line in a project with no second reviewer) or differ from B only by T and N paths, so that production never ships a main head that no
  * Garden build held. A range with only N, G, D and T PRs needs no Garden build. Returns a list of problems. `release` is { head, prs, targets, refs }.
  */
 export function releaseHeadProblems(run, git, release) {
@@ -523,13 +528,15 @@ export function releaseHeadProblems(run, git, release) {
   if (!paths.some((p) => classify(p.names).app)) return [];
   const numbers = new Set(release.prs);
   const lines = loadLines(run, [...release.prs, ...release.targets.map((t) => t.number), ...release.refs]);
-  const seconds = lines.filter((l) => l.name === "second" && numbers.has(l.pr));
-  const second = seconds[seconds.length - 1];
-  if (!second) return [`the range holds app code (${paths.filter((p) => classify(p.names).app).map((p) => `#${p.number}`).join(", ")}) and no line "${LINES.second.line.replace("<pr>", "<pr of the range>")}" names a PR of the range: no Garden build is approved for the release head`];
-  if (second.verdict !== LINES.second.ok) return [`the newest "Second reviewer" line of the range (PR #${second.pr}) says ${second.verdict}, not APPROVED`];
-  const B = second.commit;
+  const name = hasSecondReviewer() ? "second" : "qa";
+  const kind = LINES[name];
+  const builds = lines.filter((l) => l.name === name && numbers.has(l.pr));
+  const line = builds[builds.length - 1];
+  if (!line) return [`the range holds app code (${paths.filter((p) => classify(p.names).app).map((p) => `#${p.number}`).join(", ")}) and no line "${kind.line.replace("<pr>", "<pr of the range>")}" names a PR of the range: no Garden build is approved for the release head`];
+  if (line.verdict !== kind.ok) return [`the newest "${kind.label}" line of the range (PR #${line.pr}) says ${line.verdict}, not ${kind.ok}`];
+  const B = line.commit;
   const same = B === release.head || release.head.startsWith(B) || B.startsWith(release.head);
-  if (!same && !driftOk(git, B, release.head, "TN")) return [`the release head ${release.head.slice(0, 12)} is not the approved build ${B.slice(0, 12)} (PR #${second.pr}): a G, D, U or A path changed after it, so no Garden build held this head`];
+  if (!same && !driftOk(git, B, release.head, "TN")) return [`the release head ${release.head.slice(0, 12)} is not the approved build ${B.slice(0, 12)} (PR #${line.pr}): a G, D, U or A path changed after it, so no Garden build held this head`];
   return [];
 }
 
@@ -689,7 +696,8 @@ export function main(argv, { run = ghRunner(), log = (line) => console.log(line)
     const allPass = checked.allPass && headProblems.length === 0;
     if (options.ready) {
       // The READY run never records and never says PASS: a READY output is no record (parseRecord needs the line "Ork Scrum: PASS" first)
-      log(allPass ? `Ork Scrum: READY FOR REVIEW for ${what}. Nothing is recorded. The review-request of the second reviewer cites this output; the PASS comes after its APPROVED (run again with --record --ref <commit>).` : `Ork Scrum: NOT READY FOR REVIEW for ${what}: do not ask the second reviewer yet. Fix the structure or the evidence lines, then run --ready again.`);
+      if (!hasSecondReviewer()) log(allPass ? `Ork Scrum: READY FOR REVIEW for ${what}. Nothing is recorded. This project has no second reviewer: run again with --record --ref <commit> for the PASS.` : `Ork Scrum: NOT READY FOR REVIEW for ${what}. Fix the structure or the evidence lines, then run --ready again.`);
+      else log(allPass ? `Ork Scrum: READY FOR REVIEW for ${what}. Nothing is recorded. The review-request of the second reviewer cites this output; the PASS comes after its APPROVED (run again with --record --ref <commit>).` : `Ork Scrum: NOT READY FOR REVIEW for ${what}: do not ask the second reviewer yet. Fix the structure or the evidence lines, then run --ready again.`);
       return allPass ? 0 : 1;
     }
     if (!allPass) {

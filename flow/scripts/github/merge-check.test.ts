@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { checkPr, issuesOf, main } from "./merge-check.mjs";
-import { R, cmt, fakeGh, line, mainRef, makeRepo, prAnswers, type PrSpec } from "./evidence-fixtures";
+import { R, cmt, fakeGh, line, mainRef, makeProject, makeRepo, prAnswers, type PrSpec } from "./evidence-fixtures";
 
 /**
  * scripts/github/merge-check.mjs: the step before gh pr merge, by the table of docs/process/evidence-rules.md. One test for each kind of the table, then the
@@ -12,7 +12,16 @@ import { R, cmt, fakeGh, line, mainRef, makeRepo, prAnswers, type PrSpec } from 
 // full npm test next to the db suite it passed the 5 s default. Same rule as db-tests-by-impact.test.ts.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const repo = makeRepo();
-afterAll(() => repo.cleanup());
+// These cases are for a project that has a second reviewer. The cases of a project without one turn the setting off.
+const withSecond = makeProject({ secondReviewer: true });
+const withoutSecond = makeProject({ secondReviewer: false });
+const restoreProject = withSecond.use();
+afterAll(() => {
+  restoreProject();
+  withSecond.cleanup();
+  withoutSecond.cleanup();
+  repo.cleanup();
+});
 const base = repo.commit({ "lib/a.ts": "a", "lib/a.test.ts": "t", "docs/x.md": "x", "docs/adr/0001-a.md": "adr", "e2e/a.spec.ts": "e", "components/ui-a.tsx": "u", "scripts/github/tool.mjs": "t", version: "1" }, "base");
 repo.setOriginMain(base);
 mainRef.sha = base;
@@ -89,6 +98,42 @@ describe("MC-A the kinds of the table at merge-check", () => {
     }
     // No designer line is needed without U
     expect(check({ spec, lines: all }).text).not.toContain("Designer");
+  });
+
+  it("MC-A5b (d) with no second reviewer in the project: the same PR passes without the Second line, every other line is still needed, and QA names the build", () => {
+    const restore = withoutSecond.use();
+    try {
+      const head = headOf({ "lib/a.ts": "b" });
+      const spec = { head, files: ["lib/a.ts"] };
+      const all = [line.judge(900, head), line.security(900, head), line.gates(900, head), line.qa(900, head)];
+      expect(check({ spec, lines: all }).text).not.toContain("Second reviewer");
+      expect(check({ spec, lines: all }).code).toBe(0);
+      for (const [i, name] of [[0, "Judge"], [1, "Security"], [2, "Gates"], [3, "QA"]] as const) {
+        const r = check({ spec, lines: all.filter((_, at) => at !== i) });
+        expect(r.code, name).toBe(1);
+        expect(r.text, name).toContain(`no line "${name}:`);
+      }
+      // An app change after the QA build is stale
+      const later = headOf({ "lib/a.ts": "c" }, head);
+      const stale = check({ spec: { head: later, files: ["lib/a.ts"] }, lines: [line.judge(900, later), line.security(900, later), line.gates(900, later), line.qa(900, head)] });
+      expect(stale.code).toBe(1);
+      expect(stale.text).toContain(`is not the build ${head.slice(0, 12)}`);
+    } finally {
+      restore();
+    }
+  });
+
+  it("MC-A5c a project.json with a wrong secondReviewer value is exit 2, never a pass", () => {
+    const wrong = makeProject({ secondReviewer: "yes" });
+    const restore = wrong.use();
+    try {
+      const head = headOf({ "lib/a.ts": "b" });
+      const lines = [line.judge(900, head), line.security(900, head), line.gates(900, head), line.qa(900, head), line.second(900, head)];
+      expect(check({ spec: { head, files: ["lib/a.ts"] }, lines }).code).toBe(2);
+    } finally {
+      restore();
+      wrong.cleanup();
+    }
   });
 
   it("MC-A6 (e) a UI PR into main also needs the Designer line on B, or an earlier commit that only T and N separate from B", () => {

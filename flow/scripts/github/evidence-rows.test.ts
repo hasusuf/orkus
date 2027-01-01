@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { passComment, releaseHeadProblems, scrumIssue, verifyPass } from "./ork-scrum.mjs";
-import { R, cmt, fakeGh, line, mainRef, makeRepo, ok, prAnswers, type PrSpec } from "./evidence-fixtures";
+import { hasSecondReviewer } from "./flow-gh.mjs";
+import { R, cmt, fakeGh, line, mainRef, makeProject, makeRepo, ok, prAnswers, type PrSpec } from "./evidence-fixtures";
 
 /**
  * The rows of docs/process/evidence-rules.md at READY and PASS (the issue level: rows g, h, i and i2), and the simulations of the judge (sim.mjs to sim4.mjs).
@@ -8,7 +9,16 @@ import { R, cmt, fakeGh, line, mainRef, makeRepo, ok, prAnswers, type PrSpec } f
  * the milestone PR 50 (head M, into main). GitHub is a fake that answers from a map.
  */
 const repo = makeRepo();
-afterAll(() => repo.cleanup());
+// These cases are for a project that has a second reviewer. The cases of a project without one turn the setting off.
+const withSecond = makeProject({ secondReviewer: true });
+const withoutSecond = makeProject({ secondReviewer: false });
+const restoreProject = withSecond.use();
+afterAll(() => {
+  restoreProject();
+  withSecond.cleanup();
+  withoutSecond.cleanup();
+  repo.cleanup();
+});
 const base = repo.commit({ "lib/a.ts": "a", "docs/x.md": "x", "docs/adr/0001-a.md": "adr", "lib/a.test.ts": "t", version: "1" }, "base");
 repo.setOriginMain(base);
 mainRef.sha = base;
@@ -332,6 +342,57 @@ describe("ER-J row j: the release head against the approved build", () => {
     expect(releaseHeadProblems(gh(["lib/slice-a.ts"], [line.second(77, B)]), git, release(B))[0]).toContain("no Garden build is approved");
     // The newest line counts: a later NEEDS FIXES voids an older APPROVED
     expect(releaseHeadProblems(gh(["lib/slice-a.ts"], [line.second(50, B), `Second reviewer: NEEDS FIXES #50 ${B} v-tag channel:9`]), git, release(B))[0]).toContain("says NEEDS FIXES");
+  });
+});
+
+describe("ER-S a project with no second reviewer (secondReviewer is not true in .github/project.json)", () => {
+  const noSecond = (s: StorySpec) => storyLinesFor(s).filter((l) => !l.startsWith("Second reviewer"));
+  const inProject = <T>(body: () => T): T => {
+    const restore = withoutSecond.use();
+    try {
+      return body();
+    } finally {
+      restore();
+    }
+  };
+
+  it("ER-S1 a story passes without the Second line, and refuses without QA", () => {
+    inProject(() => {
+      const w = world({ storyLines: noSecond });
+      expect(failing(scrumIssue(701, w.run, { git }))).toBe("");
+      const noQa = world({ storyLines: (s) => noSecond(s).filter((l) => !l.startsWith("QA")) });
+      expect(evidence(scrumIssue(701, noQa.run, { git }))).toContain('no line "QA: PASS #50');
+    });
+  });
+
+  it("ER-S2 a release head: the newest QA line names the build, and an app change after it is refused", () => {
+    const files = [{ filename: "lib/slice-a.ts" }];
+    const gh = (lines: string[]) => fakeGh({ [`${R}pulls/50/files`]: files, [`${R}issues/50/comments`]: lines.map((l) => cmt(l)), [`${R}issues/700/comments`]: [] }).run;
+    const release = (head: string) => ({ head, prs: [50], targets: [{ number: 700, pr: 50 }], refs: [] as number[] });
+    const later = (repo.branch("rel-no-second", M), repo.commit({ "lib/a.ts": "app change after the QA build" }, "app after QA"));
+    inProject(() => {
+      expect(releaseHeadProblems(gh([line.qa(50, M)]), git, release(M))).toEqual([]);
+      expect(releaseHeadProblems(gh([line.qa(50, M)]), git, release(later))[0]).toContain("is not the approved build");
+      expect(releaseHeadProblems(gh([]), git, release(M))[0]).toContain('no line "QA: PASS #<pr of the range>');
+      expect(releaseHeadProblems(gh([line.qa(50, M), line.qa(50, M, "FAIL")]), git, release(M))[0]).toContain('the newest "QA" line of the range (PR #50) says FAIL, not PASS');
+    });
+  });
+
+  it("ER-S3 the setting: a missing file or field is no, true is yes, and a broken file or another value is an error", () => {
+    const read = (settings: Record<string, unknown> | string | null) => {
+      const project = makeProject(settings);
+      try {
+        return hasSecondReviewer(project.dir);
+      } finally {
+        project.cleanup();
+      }
+    };
+    expect(read(null)).toBe(false);
+    expect(read({ repo: "OWNER/REPO" })).toBe(false);
+    expect(read({ secondReviewer: false })).toBe(false);
+    expect(read({ secondReviewer: true })).toBe(true);
+    for (const wrong of ["true", 1, null]) expect(() => read({ secondReviewer: wrong })).toThrow("must be true or false");
+    expect(() => read("{")).toThrow("not JSON");
   });
 });
 

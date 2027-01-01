@@ -7,7 +7,7 @@
 - Squash merge only, linear history, head branches deleted after the merge. The squash commit is the PR title plus the PR body.
 - Only the orchestrator (the main session) pushes, opens and merges PRs, tags, creates releases and deploys. Agents never push. Engineers commit only on their own slice branch.
 - A slice PR into its milestone branch: the orchestrator merges it when the 9 gates pass and the judge says APPROVED.
-- A PR with app code into `main`: the orchestrator merges it after verification on the test environment, the designer's APPROVED and then the second reviewer's APPROVED on the same build.
+- A PR with app code into `main`: the orchestrator merges it after verification on the test environment, the designer's APPROVED and then, when the project has a second reviewer (`secondReviewer` in `.github/project.json`), its APPROVED on the same build.
 - A PR with no app code (only `.claude/`, `.github/`, `.githooks/`, `docs/`, `scripts/github/` or the root Markdown files) merges when its own tests pass.
 - A production release, a launch switch, customer emails, secrets and deleting data need the owner's explicit go.
 - Decisions about product, look, scope, dates and money are the owner's. They go to the owner as one table with an ID on each row: question, options, recommendation.

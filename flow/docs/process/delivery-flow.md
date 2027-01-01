@@ -57,6 +57,8 @@ Every other agent never commits, never pushes, never opens or merges a PR, never
 
 ### The second reviewer
 
+The second reviewer is optional. Set `"secondReviewer": true` in `.github/project.json` when the project has one. The sample value is `false`, and a missing field means `false`. Without a second reviewer, skip each step of this file that names one: Ork Scrum and the merge check need no `Second reviewer:` line, and the final run of Ork Scrum follows the READY run and the designer's APPROVED.
+
 The second reviewer gives the second sign-off on the test environment, after the `ork-designer`. The owner relies on its review in place of an OK on each merge.
 
 - **The channel.** The second reviewer and the orchestrator talk through one folder outside the repo, for example `~/orkus-channel/`. `channel.jsonl` holds the conversation, one JSON object per line, append only. Long content (a full verdict, a finding list, screenshots) goes into `reports/`, and a message links it by path. The protocol is the `README.md` of that folder.

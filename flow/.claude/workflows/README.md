@@ -36,6 +36,7 @@ Where the files differ from this order:
 
 - `ork-release` prepares and records the release. The orchestrator deploys, and whether `ork-release` may deploy is an open decision of the owner.
 - In `ork-build` the 9 gates run at the same time as the judge and the security review, before QA on Garden. The line above shows the gate runner after QA.
+- The second reviewer is optional: `secondReviewer` in `.github/project.json`. Without one, skip its review and run Ork Scrum for the PASS.
 - The designer's Garden verdict is a step of its own before the second reviewer's review (the line above does not name it). Ork Scrum reads it as the `Designer:` line, for a change to UI code.
 
 - `ork-breakdown` turns the decision into an epic, sub-issues and a milestone, and is the Definition of Ready. The pre-work check must pass before any engineer starts.

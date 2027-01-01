@@ -48,6 +48,30 @@ export function makeRepo() {
   return repo;
 }
 
+/**
+ * A project folder whose .github/project.json has these settings (null: no file, a text: the file as it is). use() makes it the project that the flow
+ * scripts read (ORKUS_PROJECT_ROOT), and the function that it returns puts the old value back.
+ */
+export function makeProject(settings: Record<string, unknown> | string | null) {
+  const dir = mkdtempSync(path.join(tmpdir(), "evidence-project-"));
+  if (settings !== null) {
+    mkdirSync(path.join(dir, ".github"));
+    writeFileSync(path.join(dir, ".github/project.json"), typeof settings === "string" ? settings : JSON.stringify(settings));
+  }
+  return {
+    dir,
+    use() {
+      const old = process.env.ORKUS_PROJECT_ROOT;
+      process.env.ORKUS_PROJECT_ROOT = dir;
+      return () => {
+        if (old === undefined) delete process.env.ORKUS_PROJECT_ROOT;
+        else process.env.ORKUS_PROJECT_ROOT = old;
+      };
+    },
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
 /** The fake gh: answers by endpoint (the path without the query), pages of 100 as GitHub does. */
 export function fakeGh(answers: Record<string, unknown>) {
   const calls: string[] = [];

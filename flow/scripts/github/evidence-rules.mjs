@@ -70,7 +70,7 @@ export function kindOf({ names, base, headRef, epicPath = false }) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The rows: the lines each class needs, at each stage (section 3)
 
-/** The lines of each class. `pr` are the lines that name the PR and fit its head; `garden` are the lines that name the build PR and fit the build B. */
+/** The lines of each class. `second` says that the class needs the second reviewer, in a project that has one. `pr` are the lines that name the PR and fit its head; `garden` are the lines that name the build PR and fit the build B. */
 const APP_PR = ["judge", "security", "gates"];
 export const ROWS = {
   N: { pr: ["tests"], garden: [], second: false },
@@ -83,20 +83,23 @@ export const ROWS = {
 
 /**
  * The lines that a PR needs at a stage. stage is "merge" (merge-check), "ready" or "pass". The union of the classes is taken (a mixed PR needs the
- * lines of each of its classes) and a Gates line covers a Tests line. Returns { pr: [names], garden: [names], second: bool, applicable: bool }.
+ * lines of each of its classes) and a Gates line covers a Tests line. `hasSecond` says if the project has a second reviewer (hasSecondReviewer in
+ * flow-gh.mjs reads the setting). Without one no stage needs a Second line. Returns { pr: [names], garden: [names], second: bool, applicable: bool }.
  */
-export function requiredLines(classes, target, stage) {
+export function requiredLines(classes, target, stage, hasSecond = false) {
   const none = { pr: [], garden: [], second: false, applicable: false };
   if (target === "other") return none;
   const pr = new Set();
   const garden = new Set();
   let app = false;
+  let second = false;
   for (const c of classes) {
     const row = ROWS[c];
     if (!row) continue;
     row.pr.forEach((n) => pr.add(n));
     if (c === "A" || c === "U") {
       app = true;
+      second = second || row.second;
       row.garden.forEach((n) => garden.add(n));
     }
   }
@@ -107,7 +110,7 @@ export function requiredLines(classes, target, stage) {
   // A kind without app code has no second review: READY does not apply, and merge-check and PASS need its own lines
   if (!app) return stage === "ready" ? none : { pr: [...pr], garden: [], second: false, applicable: true };
   // An app PR into main: merge-check needs all the PASS lines (the lines are checked directly for Refs, through the record for Closes)
-  return { pr: [...pr], garden: [...garden], second: stage !== "ready", applicable: true };
+  return { pr: [...pr], garden: [...garden], second: hasSecond && second && stage !== "ready", applicable: true };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -199,7 +202,7 @@ export function prLineProblems({ lines, pr, head, names, git }) {
 
 /**
  * The problems of the Garden lines, once for a build PR: QA (and the designer, and the second reviewer at PASS) on the build B. B is the commit of the
- * newest Second line at PASS, and of the newest QA line before. `heads` are the heads that merge (a PR into main: its head must be TN-only after B).
+ * newest Second line at PASS, and of the newest QA line before, or at every stage in a project with no second reviewer (`second` is false). `heads` are the heads that merge (a PR into main: its head must be TN-only after B).
  * Returns { problems, build }.
  * @param {{ lines: any[], buildPr: number, names: string[], second: boolean, git: any, heads?: string[] }} args
  */
