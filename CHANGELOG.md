@@ -16,6 +16,14 @@ The flow follows its first project again: the gates around the build, the securi
 - `scripts/github/flow-gh.mjs` holds the shared GitHub reads and the repository name (`ORKUS_REPO`, else `.github/project.json`).
 - `bin/orkus link` also links `docs/process/evidence-rules.md`.
 
+Five faults, found while the flow was ported to another project, are fixed:
+
+- Project values behind a link. A linked script loads the files next to it in the clone, so a project copy of only the data file did nothing. Gate 9 now takes `ork-scope-rules.json` of the project from the base commit. `PORTING.md` names the scripts to copy together for the evidence rules and for the epic label.
+- The second reviewer is optional in code too: the field `secondReviewer` of `.github/project.json`, `false` when it is missing. BREAKING: a project that has a second reviewer must set it to `true`, or no check asks for its line.
+- The worktree setup of `ork-build` runs the npm script `setup:worktree` of the project, when it has one. A Next.js project sets it to `next typegen`, because the type check fails in a fresh worktree without the generated route types.
+- The read-only hook refuses `ssh`, `scp`, `sftp` and `rsync` to another host for `ork-ops` and `ork-release`, except the calls that a project lists in `REMOTE_ALLOWED`.
+- `ork-verify` finds the production host in a check command also without `https://`, with a port and in upper case.
+
 Not brought over from the first project: its rule for production releases, its CI draft, its team flow picture, its back office conventions and the test of its retired agents. They hold names and rules of that project.
 
 ## 0.1.0
